@@ -143,6 +143,7 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
         int refrescados = 0;
         int refrescosPendientes = 0;
         bool cancelada = false;
+        CorteAccesoGdeba? corte = null;
         // El lote acota la ejecucion completa; el refresco por modificacion va primero en cada sub-lote, asi lo modificado del dia se trae
         // antes que el drenaje. Un atraso mayor al lote (p. ej. el saneamiento inicial) se reparte entre corridas: el resumen informa cuantos quedan.
         while (procesados < tamanoLote)
@@ -163,6 +164,12 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
             pendientesRestantes = resultado.PendientesRestantes;
             refrescosPendientes = resultado.RefrescosPendientes;
             await ejecucionesWorker.RegistrarAvanceEjecucionAsync(ejecucionId, procesados, CancellationToken.None);
+            if (resultado.Corte is not null)
+            {
+                corte = resultado.Corte;
+                break;
+            }
+
             if (resultado.Cancelada)
             {
                 cancelada = true;
@@ -175,7 +182,7 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
             }
         }
 
-        return new DetallarExpedientesPendientesResult(procesados, detallados, errores, pendientesRestantes, refrescados, refrescosPendientes, cancelada);
+        return new DetallarExpedientesPendientesResult(procesados, detallados, errores, pendientesRestantes, refrescados, refrescosPendientes, cancelada, corte);
     }
 
     private async Task SellarLoteEnScopeLimpioAsync(Guid ejecucionId, int tamanoLote)
@@ -233,6 +240,11 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
 
     private string CrearResumenResultado(DetallarExpedientesPendientesResult resultado, int tamanoLote, bool esManual)
     {
+        if (resultado.Corte is CorteAccesoGdeba corte)
+        {
+            return $"No se pudo llegar a GDEBA al leer {corte.NumeroExpediente}: {corte.Motivo}. Antes del corte se leyeron {resultado.Procesados} expedientes (detallados: {resultado.Detallados}; con error: {resultado.Errores}). Se interrumpió esta corrida; la próxima corrida programada vuelve a intentar.";
+        }
+
         if (resultado.Cancelada)
         {
             return $"La ejecución fue cancelada a pedido. Expedientes procesados: {resultado.Procesados} de {tamanoLote}. Detallados: {resultado.Detallados} (refrescados por modificación en GDEBA: {resultado.Refrescados}). Errores: {resultado.Errores}. Quedan {resultado.PendientesRestantes} expedientes sin detallar y {resultado.RefrescosPendientes} por refrescar.";
@@ -251,6 +263,8 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
 
     private EstadoEjecucionWorker ResolverEstadoEjecucion(DetallarExpedientesPendientesResult resultado)
     {
+        if (resultado.Corte is not null) return EstadoEjecucionWorker.Fallida;
+
         if (resultado.Cancelada) return EstadoEjecucionWorker.Cancelada;
 
         return resultado.Procesados == 0 ? EstadoEjecucionWorker.Omitida : EstadoEjecucionWorker.Finalizada;

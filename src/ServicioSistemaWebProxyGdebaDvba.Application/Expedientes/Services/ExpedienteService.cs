@@ -125,7 +125,7 @@ public sealed class ExpedienteService : IExpedienteService
         {
             // Consulta GDEBA cuando no hay cache vigente o cuando la solicitud exige refresco.
             GdebaExpedienteDetalladoDto? detalle = null;
-            if (!_sensorConexion.Accesible && expediente is not null)
+            if (ExpedienteService.UsaRespaldoLocal(request.Origen) && !_sensorConexion.Accesible && expediente is not null)
             {
                 // Bandera de conexion caida: no se intenta GDEBA (evita la espera en cada pedido). Se responde la copia local y se dispara la sonda de reconexion. La auditoria se centraliza mas abajo.
                 _sensorConexion.SondearSiCorresponde(numeroGdebaCompleto.Valor);
@@ -163,8 +163,14 @@ public sealed class ExpedienteService : IExpedienteService
                 catch (Exception ex) when (ExpedienteService.EsFalloDeConexion(ex))
                 {
                     // Enlace caido / sin internet: GDEBA no respondio. Se marca el circuito y, si hay copia local, se responde como respaldo; sin copia no hay nada que mostrar.
-                    _sensorConexion.RegistrarFalloConexion(GdebaNoAccesibleException.DeterminarOrigen(ex));
                     await this.RegistrarFalloGdebaAsync(operacionSolicitada, OperacionDetalle, numeroGdebaCompleto.Valor, ex.Message, resolvedAt, cancellationToken);
+                    if (!ExpedienteService.UsaRespaldoLocal(request.Origen))
+                    {
+                        // Proceso (worker u orden manual): sin marca ni copia local. La falla sube con su motivo y corta esa corrida.
+                        throw;
+                    }
+
+                    _sensorConexion.RegistrarFalloConexion(GdebaNoAccesibleException.DeterminarOrigen(ex));
                     if (expediente is null)
                     {
                         throw new GdebaOperationException(OperacionDetalle, "No hay conexion con GDEBA y no existe una copia local del expediente.", innerException: ex);
@@ -286,7 +292,7 @@ public sealed class ExpedienteService : IExpedienteService
         {
             // Consulta GDEBA solo cuando no hay movimientos vigentes o cuando se fuerza el refresco.
             GdebaHistorialExpedienteDto? historialGdeba = null;
-            if (!_sensorConexion.Accesible && expediente is not null)
+            if (ExpedienteService.UsaRespaldoLocal(request.Origen) && !_sensorConexion.Accesible && expediente is not null)
             {
                 // Circuito abierto: no se intenta GDEBA, se responden los movimientos locales y se dispara la sonda de reconexion.
                 _sensorConexion.SondearSiCorresponde(numeroGdebaCompleto.Valor);
@@ -323,8 +329,14 @@ public sealed class ExpedienteService : IExpedienteService
                 catch (Exception ex) when (ExpedienteService.EsFalloDeConexion(ex))
                 {
                     // Enlace caido / sin internet: se marca el circuito y, si hay copia local, se responde con los movimientos locales; sin copia no hay nada que mostrar.
-                    _sensorConexion.RegistrarFalloConexion(GdebaNoAccesibleException.DeterminarOrigen(ex));
                     await this.RegistrarFalloGdebaAsync(operacionSolicitada, OperacionHistorial, numeroGdebaCompleto.Valor, ex.Message, resolvedAt, cancellationToken);
+                    if (!ExpedienteService.UsaRespaldoLocal(request.Origen))
+                    {
+                        // Proceso (worker u orden manual): sin marca ni copia local. La falla sube con su motivo y corta esa corrida.
+                        throw;
+                    }
+
+                    _sensorConexion.RegistrarFalloConexion(GdebaNoAccesibleException.DeterminarOrigen(ex));
                     if (expediente is null)
                     {
                         throw new GdebaOperationException(OperacionHistorial, "No hay conexion con GDEBA y no existe una copia local del expediente.", innerException: ex);
@@ -1102,6 +1114,14 @@ public sealed class ExpedienteService : IExpedienteService
         bool sinConexion = false)
     {
         return new ObtenerExpedienteRecursoResult<T>(NumeroGdebaCompleto.Create(numeroGdebaCompleto).Valor, datos, fuente, exitoso, resolvedAt, cachedAt, sinConexion);
+    }
+
+    // La marca de "GDEBA no accesible" y la respuesta desde la copia local existen para una persona que espera en pantalla. Un proceso
+    // (worker programado, orden manual, mensajeria) no las usa: la marca seria una pausa compartida entre corridas y la copia local le
+    // haria dar por leido un expediente que no leyo. Para un proceso, no llegar a GDEBA corta esa corrida y la siguiente intenta de nuevo.
+    private static bool UsaRespaldoLocal(OrigenInvocacionGdeba? origen)
+    {
+        return origen is not (OrigenInvocacionGdeba.WorkerProgramado or OrigenInvocacionGdeba.Administrativo or OrigenInvocacionGdeba.Mensajeria);
     }
 
     // Falla de transporte hacia GDEBA (enlace caido / sin internet / timeout), distinta de un rechazo de negocio de GDEBA.

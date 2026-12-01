@@ -24,7 +24,9 @@ public sealed class SensorConexionGdeba : ISensorConexionGdeba
     private volatile bool _accesible = true;
     private volatile int _origenFalla = (int)OrigenGdebaNoAccesible.ServicioGdeba;
     private int _sondaEnCurso;
-    private long _ultimaSondaTicks = long.MinValue;
+    // Marca de "todavia no corrio ninguna sonda": el freno solo se aplica a partir de la primera.
+    private const long SinSondaPrevia = long.MinValue;
+    private long _ultimaSondaTicks = SinSondaPrevia;
 
     public SensorConexionGdeba(IServiceScopeFactory scopeFactory, IOptions<GdebaConexionOptions> options, ILogger<SensorConexionGdeba> logger)
     {
@@ -58,9 +60,11 @@ public sealed class SensorConexionGdeba : ISensorConexionGdeba
             return;
         }
 
-        // Freno: no reintentar antes del intervalo configurado.
+        // Freno: no reintentar antes del intervalo configurado. Sin sonda previa no hay nada que frenar: restar contra el valor inicial
+        // desbordaba, daba siempre negativo y la sonda no llegaba a correr nunca (el sensor quedaba caido hasta reiniciar el proceso).
         long ahora = Environment.TickCount64;
-        if (ahora - Interlocked.Read(ref _ultimaSondaTicks) < _intervaloSondaMs)
+        long ultimaSonda = Interlocked.Read(ref _ultimaSondaTicks);
+        if (ultimaSonda != SinSondaPrevia && ahora - ultimaSonda < _intervaloSondaMs)
         {
             Interlocked.Exchange(ref _sondaEnCurso, 0);
             return;
@@ -74,23 +78,11 @@ public sealed class SensorConexionGdeba : ISensorConexionGdeba
     {
         try
         {
-            using IServiceScope scope = _scopeFactory.CreateScope();
-            IGdebaExpedienteGateway gateway = scope.ServiceProvider.GetRequiredService<IGdebaExpedienteGateway>();
-            await gateway.ConsultarExpedienteDetalladoAsync(
-                NumeroGdebaCompleto.Create(numeroGdebaCompleto),
-                ContextoInvocacionGdeba.Crear(OrigenInvocacionGdeba.Interactiva),
-                CancellationToken.None);
-            this.RegistrarExito();
-        }
-        catch (GdebaOperationException ex) when (!GdebaNoAccesibleException.EsNoAccesible(ex))
-        {
-            // GDEBA respondio aunque haya rechazado el pedido: el enlace esta vivo.
-            this.RegistrarExito();
+            await this.IntentarAccesoAsync(numeroGdebaCompleto, OrigenInvocacionGdeba.Interactiva, CancellationToken.None);
         }
         catch (Exception ex) when (GdebaNoAccesibleException.EsNoAccesible(ex))
         {
-            // Sigue caido o el gateway sigue rechazando el acceso: la proxima actividad volvera a intentar pasado el freno.
-            this.RegistrarFalloConexion(GdebaNoAccesibleException.DeterminarOrigen(ex));
+            // Sigue caido o el gateway sigue rechazando el acceso (ya quedo registrado): la proxima actividad volvera a intentar pasado el freno.
         }
         catch (Exception ex)
         {
@@ -99,6 +91,33 @@ public sealed class SensorConexionGdeba : ISensorConexionGdeba
         finally
         {
             Interlocked.Exchange(ref _sondaEnCurso, 0);
+        }
+    }
+
+    // Un intento real contra GDEBA. Cualquier respuesta, aun de error, prueba que se llega: restablece el sensor. Si no se llega, el sensor
+    // queda caido con su origen y la falla se relanza para que quien llama conozca el motivo.
+    private async Task IntentarAccesoAsync(string numeroGdebaCompleto, OrigenInvocacionGdeba origen, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using IServiceScope scope = _scopeFactory.CreateScope();
+            IGdebaExpedienteGateway gateway = scope.ServiceProvider.GetRequiredService<IGdebaExpedienteGateway>();
+            await gateway.ConsultarExpedienteDetalladoAsync(NumeroGdebaCompleto.Create(numeroGdebaCompleto), ContextoInvocacionGdeba.Crear(origen), cancellationToken);
+            this.RegistrarExito();
+        }
+        catch (GdebaOperationException ex) when (!GdebaNoAccesibleException.EsNoAccesible(ex))
+        {
+            // GDEBA respondio aunque haya rechazado el pedido: el enlace esta vivo.
+            this.RegistrarExito();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (GdebaNoAccesibleException.EsNoAccesible(ex))
+        {
+            this.RegistrarFalloConexion(GdebaNoAccesibleException.DeterminarOrigen(ex));
+            throw;
         }
     }
 }
