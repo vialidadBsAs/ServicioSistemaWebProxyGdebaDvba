@@ -237,6 +237,11 @@ La ubicacion transversal no elimina la separacion de responsabilidades:
   HTTP: sin token el pedido nunca llega a GDEBA). Un error devuelto por GDEBA
   (500, 404, SOAP Fault), aunque tarde ~30 s, es falla de ese pedido y nunca
   corta ni pausa una corrida. No se agrega timeout propio (`docs/11`).
+- La marca de "GDEBA no accesible" (sensor de conexion) y la respuesta desde la
+  copia local son solo para una persona que espera en pantalla (`Interactiva`,
+  `RefrescoManual`). Los procesos (`WorkerProgramado`, `Administrativo`,
+  `Mensajeria`) no las usan: si una llamada no llega a GDEBA se corta esa corrida
+  con su motivo y la siguiente intenta de nuevo, sin memoria de la anterior.
 - La medicion HTTP/SOAP pertenece a Infrastructure.
 - El registro, las reglas de cuota y las consultas pertenecen al modulo
   transversal de Application/Domain.

@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging;
 using ServicioSistemaWebProxyGdebaDvba.Application.Abstractions.Gdeba;
 using ServicioSistemaWebProxyGdebaDvba.Application.Expedientes.Contracts;
 using ServicioSistemaWebProxyGdebaDvba.Application.Expedientes.Models;
-using ServicioSistemaWebProxyGdebaDvba.Application.Transversales.Conexion.Contracts;
 using ServicioSistemaWebProxyGdebaDvba.Application.Workers.Contracts;
 using ServicioSistemaWebProxyGdebaDvba.Application.Workers.Models;
 using ServicioSistemaWebProxyGdebaDvba.Domain.Entities;
@@ -25,7 +24,6 @@ public sealed class ExpedienteDetalladoWorkerService : IExpedienteDetalladoWorke
     private readonly IRepository<TemaExpedienteTrata> _temaExpedienteTrataRepository;
     private readonly IRepository<TrataHabilitadaVialidad> _trataHabilitadaVialidadRepository;
     private readonly IExpedienteService _expedienteService;
-    private readonly ISensorConexionGdeba _sensorConexion;
     private readonly ILogger<ExpedienteDetalladoWorkerService> _logger;
 
     public ExpedienteDetalladoWorkerService(
@@ -36,7 +34,6 @@ public sealed class ExpedienteDetalladoWorkerService : IExpedienteDetalladoWorke
         IRepository<TemaExpedienteTrata> temaExpedienteTrataRepository,
         IRepository<TrataHabilitadaVialidad> trataHabilitadaVialidadRepository,
         IExpedienteService expedienteService,
-        ISensorConexionGdeba sensorConexion,
         ILogger<ExpedienteDetalladoWorkerService> logger)
     {
         _expedienteRepository = expedienteRepository;
@@ -46,7 +43,6 @@ public sealed class ExpedienteDetalladoWorkerService : IExpedienteDetalladoWorke
         _temaExpedienteTrataRepository = temaExpedienteTrataRepository;
         _trataHabilitadaVialidadRepository = trataHabilitadaVialidadRepository;
         _expedienteService = expedienteService;
-        _sensorConexion = sensorConexion;
         _logger = logger;
     }
 
@@ -59,6 +55,7 @@ public sealed class ExpedienteDetalladoWorkerService : IExpedienteDetalladoWorke
         int errores = 0;
         int refrescados = 0;
         bool cancelada = false;
+        CorteAccesoGdeba? corte = null;
         foreach (PendienteSeleccionado pendiente in pendientes)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -70,14 +67,6 @@ public sealed class ExpedienteDetalladoWorkerService : IExpedienteDetalladoWorke
             }
 
             string numeroExpediente = pendiente.NumeroGdebaCompleto;
-            // Con GDEBA marcado como no accesible el servicio responderia desde la copia local y marcaria el expediente como consultado:
-            // se corta antes de tocarlo y se deja en marcha la sonda de reconexion, que restablece el sensor cuando GDEBA vuelve.
-            if (!_sensorConexion.Accesible)
-            {
-                _sensorConexion.SondearSiCorresponde(numeroExpediente);
-                throw new GdebaNoAccesibleException("GDEBA figura como no accesible desde este servidor.");
-            }
-
             procesados++;
             try
             {
@@ -103,10 +92,23 @@ public sealed class ExpedienteDetalladoWorkerService : IExpedienteDetalladoWorke
             }
             catch (Exception exception) when (GdebaNoAccesibleException.EsNoAccesible(exception))
             {
-                throw;
+                // No se llego a GDEBA: la corrida se corta en este expediente, que no se cuenta como leido. Queda dicho cual fue y por que,
+                // para que el resumen de la ejecucion y el log lo muestren sin tener que cruzar tablas.
+                procesados--;
+                corte = new CorteAccesoGdeba(numeroExpediente, GdebaNoAccesibleException.DescribirMotivo(exception));
+                _logger.LogWarning("No se pudo llegar a GDEBA al leer el expediente {NumeroExpediente}: {Motivo}. Se corta la corrida.", numeroExpediente, corte.Motivo);
+                break;
+            }
+            catch (GdebaOperationException exception)
+            {
+                // GDEBA respondio con un error para este expediente (tipico de los antiguos): es una falla de ese pedido y es esperable.
+                // Va en una sola linea y sin traza: la traza no agrega nada y, repetida por cada expediente, volvia ilegible el log.
+                errores++;
+                _logger.LogWarning("GDEBA rechazo el detalle del expediente {NumeroExpediente}: {Motivo}", numeroExpediente, ExpedienteDetalladoWorkerService.ResumirMotivo(exception));
             }
             catch (Exception exception)
             {
+                // Cualquier otra falla es inesperada (base de datos, un error nuestro): esa si se registra con la traza completa.
                 errores++;
                 _logger.LogError(exception, "Fallo el detalle programado del expediente {NumeroExpediente}.", numeroExpediente);
             }
@@ -118,7 +120,19 @@ public sealed class ExpedienteDetalladoWorkerService : IExpedienteDetalladoWorke
         int refrescosPendientes = await _expedienteRepository.Query()
             .Where(ExpedienteDetalladoWorkerService.ModificadoDespuesDelUltimoDetalle)
             .CountAsync(cancellationToken);
-        return new DetallarExpedientesPendientesResult(procesados, detallados, errores, pendientesRestantes, refrescados, refrescosPendientes, cancelada);
+        return new DetallarExpedientesPendientesResult(procesados, detallados, errores, pendientesRestantes, refrescados, refrescosPendientes, cancelada, corte);
+    }
+
+    // Motivo breve de un rechazo de GDEBA para el log: la primera parte del mensaje (sin la cadena de excepciones internas que GDEBA
+    // suele adjuntar) y el estado HTTP cuando lo hay.
+    private static string ResumirMotivo(GdebaOperationException exception)
+    {
+        const int LargoMaximo = 180;
+        string mensaje = exception.Message.ReplaceLineEndings(" ").Trim();
+        int inicioDetalleInterno = mensaje.IndexOf("; nested exception", StringComparison.OrdinalIgnoreCase);
+        if (inicioDetalleInterno > 0) mensaje = mensaje[..inicioDetalleInterno];
+        if (mensaje.Length > LargoMaximo) mensaje = mensaje[..LargoMaximo] + "...";
+        return exception.StatusCode is int estadoHttp ? $"{mensaje} (HTTP {estadoHttp})" : mensaje;
     }
 
     // Nunca detallado: el historial de pases no se consulto a GDEBA ni una vez.

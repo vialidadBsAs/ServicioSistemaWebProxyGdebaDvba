@@ -137,7 +137,7 @@ internal sealed class GdebaJwtTokenProvider : IGdebaJwtTokenProvider
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            _logger.LogWarning(ex, "El servicio de tokens de IOP no respondio.");
+            _logger.LogWarning(ex, "El servicio de tokens de IOP no respondio ({TipoFalla}: {Detalle}).", ex.GetType().Name, ex.Message);
             throw new GdebaNoAccesibleException("el servicio de tokens de IOP no respondio", OrigenGdebaNoAccesible.CredencialesIop, ex);
         }
 
