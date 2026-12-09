@@ -257,7 +257,7 @@ El limite diario autorizado se obtiene exclusivamente de la configuracion persis
 
 La planificacion operativa de cada Worker se guarda en `Worker_ConfiguracionesProgramadas`: hay una fila por proceso tecnico y una estructura comun de datos. Incluye habilitacion, ventana horaria, reserva diaria y los parametros particulares que correspondan; los no aplicables permanecen nulos. Los nombres tecnicos de los procesos siguen definidos por `ProcesoWorker`, porque determinan la implementacion que se ejecuta. La API administrativa permite consultar y actualizar la configuracion y cada Worker la relee al comenzar su ciclo de un minuto, sin reiniciar el host.
 
-La planificacion tambien es resistente a reinicios del host Worker. Antes de decidir una corrida programada, cada Worker consulta la ultima ejecucion con origen `WorkerProgramado` en `Worker_Ejecuciones` mediante `IWorkerExecutionService`. El descubrimiento de expedientes no repite la corrida diaria si ya existe una ejecucion programada con fecha local del dia, y el enriquecimiento documental calcula su proxima ejecucion a partir de la ultima corrida persistida mas el intervalo configurado, en lugar de reiniciar el intervalo en cada arranque.
+La planificacion tambien es resistente a reinicios del host Worker. Antes de decidir una corrida programada, cada Worker consulta la ultima ejecucion con origen `WorkerProgramado` en `Worker_Ejecuciones` mediante `IWorkerExecutionService`. El descubrimiento de expedientes y el detalle de expedientes no repiten la corrida diaria si ya existe una ejecucion programada con fecha local del dia, y el enriquecimiento documental calcula su proxima ejecucion a partir de la ultima corrida persistida mas el intervalo configurado, en lugar de reiniciar el intervalo en cada arranque.
 
 Al arrancar, cada Worker cierra ademas las ejecuciones de su proceso que quedaron en `EnEjecucion` por un corte abrupto del host: las marca como `Fallida` con un resumen que indica la interrupcion, junto con la solicitud manual asociada si existiera. Es un cierre administrativo del registro para que el monitoreo quede consistente; no reintenta el trabajo pendiente. Las unidades trata-estado confirmadas antes del corte permanecen persistidas y una ejecucion cerrada de este modo sigue contando como el intento programado del dia.
 
@@ -276,13 +276,17 @@ de trata (la misma configuracion del descubrimiento):
    14 mil expedientes, la fecha refleja todo pase o documento vinculado (puede
    moverse sin novedad visible, por ejemplo una reasignacion de tarea, pero
    nunca al reves).
-3. Drenaje de nunca detallados, del caratulado mas nuevo al mas viejo.
+3. Nunca detallados, del caratulado mas nuevo al mas viejo. Desde el 4/12/2026
+   no hay drenaje del historico: son los que el descubrimiento trae como nuevos.
 
-El lote por intervalo acota la corrida completa y el refresco va primero: con el
-volumen medido (50 a 250 modificados por dia habil) lo que GDEBA toco el dia
-anterior entra entero en la primera corrida de la noche y el drenaje usa el
-resto; un atraso mayor al lote se reparte entre corridas y el resumen informa
-cuantos refrescos quedan. El vencimiento por calendario del cache queda como
+Desde el 9/12/2026 corre una sola vez por dia dentro de su ventana, despues del
+descubrimiento, y no se repite por intervalo (`ConfiguracionProgramadaWorker.EsCorridaDiaria`).
+El lote es el maximo de expedientes de esa corrida: con el volumen medido (50 a
+250 modificados por dia habil) lo pendiente entra entero; si alguna vez lo
+supera, el resto queda para la corrida del dia siguiente y el resumen informa
+cuantos quedan. Como ya no hay una corrida posterior en la misma noche, ante
+una falla de acceso a GDEBA la propia corrida espera 5 minutos y sigue desde el
+expediente pendiente, hasta 3 veces, antes de cortarse. El vencimiento por calendario del cache queda como
 respaldo para lo que el descubrimiento no alcanza (otras reparticiones,
 aperturas manuales por numero); la apertura interactiva no cambia. No tiene
 alcance de datos configurable y las invocaciones quedan registradas por el
@@ -292,7 +296,7 @@ con origen `WorkerProgramado` (el origen viaja opcionalmente en los requests del
 caso de uso y cae en `Interactiva`/`RefrescoManual` cuando no se indica). El
 detalle de diseno esta en `10-diseno-pantallas-workers.md`.
 
-La pantalla de ejecuciones se alimenta con `GET /api/gdeba/workers/{proceso}/panel`, resuelto por `IPanelEjecucionesWorkerReadStore` (read model de solo lectura, en `Workers/ReadStores`): devuelve la configuracion programada, la proyeccion de la corrida automatica (`Proyectada`, `EjecutadaHoy`, `OmitidaHoy` o `Pausada`, con la proxima corrida calculada de politica mas historial), las ordenes manuales vivas, las ejecuciones del dia y el historico. La corrida automatica no se materializa como registro; la proyeccion se calcula en Application para que pantalla y Workers compartan la misma regla. El panel por proceso reemplazo al monitoreo global `GET /api/gdeba/workers`, que fue retirado junto con su consulta en Application al quedar sin consumidores.
+La pantalla de ejecuciones se alimenta con `GET /api/gdeba/workers/{proceso}/panel`, resuelto por `IPanelEjecucionesWorkerReadStore` (read model de solo lectura, en `Workers/ReadStores`): devuelve la configuracion programada, la proyeccion de la corrida automatica (`Proyectada`, `EjecutadaHoy`, `OmitidaHoy` o `Pausada`, con la proxima corrida calculada de politica mas historial), las ordenes manuales vivas y las ejecuciones del dia. El historico no pertenece a ningun proceso: se consulta aparte con `GET /api/gdeba/workers/historico`, que devuelve las ultimas ejecuciones de todos los procesos en una sola lista ordenada por inicio (200 por defecto), de modo que el corte por cantidad cae en un unico momento y no deja huecos entre procesos de distinta frecuencia. La corrida automatica no se materializa como registro; la proyeccion se calcula en Application para que pantalla y Workers compartan la misma regla. El panel por proceso reemplazo al monitoreo global `GET /api/gdeba/workers`, que fue retirado junto con su consulta en Application al quedar sin consumidores.
 
 El descubrimiento programado se ejecuta en dos pasos de `IDescubrimientoExpedientesWorkerService`: `PrepararAsync` arma el plan (las consultas trata-estado seleccionadas, ordenadas y recortadas, y sella el lote de la ejecucion) y `ConsultarAsync` procesa una consulta: invoca GDEBA, incorpora lo recibido, registra el resultado en la ejecucion y confirma todo en un unico `SaveChangesAsync`. El host recorre el plan abriendo **un scope por consulta**, es decir un `DbContext` por consulta. Con un unico scope para toda la corrida el contexto acumulaba todo lo incorporado (EF Core no desacopla las entidades al guardar) y cada guardado recorria un tracker cada vez mayor: en la corrida total de octubre de 2026 una consulta paso de 1 segundo al inicio a 10 segundos con 30 mil expedientes trackeados, aun con respuestas vacias. El scope por consulta mantiene cada guardado en el costo de su propia consulta. La cancelacion se lee de la base antes de invocar GDEBA, antes de guardar y otra vez despues de guardar: si entro durante el guardado y este la piso, se restituye y la corrida se detiene igual. Una consulta que GDEBA no puede responder (fault, respuesta que supera su limite de 500 elementos hijo, rechazo del gateway) se registra igual en `WorkerDescubrimiento_ExpedientesSegunTratasEstados` como consulta sin resultados: no vuelve a quedar primera por "nunca consultada", el interruptor del dia la saltea y, si falla de forma consecutiva, entra en pausa como una combinacion vacia. Un rechazo de acceso aislado (401/403 o sin respuesta) se cuenta como consulta fallida y la corrida sigue; el host la corta como "GDEBA no accesible" recien con tres rechazos de acceso seguidos. La definicion de "no accesible" no cambia (`GdebaNoAccesibleException.EsNoAccesible`); cambia cuando la corrida la da por cierta, porque en la corrida total de octubre de 2026 el gateway devolvio 403 para una unica combinacion cuya respuesta supera los limites de GDEBA y con el corte inmediato esa combinacion bloqueaba toda corrida posterior.
 

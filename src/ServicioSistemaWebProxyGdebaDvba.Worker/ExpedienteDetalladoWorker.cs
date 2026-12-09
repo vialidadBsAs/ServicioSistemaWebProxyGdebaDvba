@@ -9,6 +9,10 @@ namespace ServicioSistemaWebProxyGdebaDvba.Worker;
 
 public sealed class ExpedienteDetalladoWorker : BackgroundService
 {
+    // La corrida es una sola por dia: si no llega a GDEBA espera y sigue ella misma, en lugar de depender de una corrida posterior.
+    private const int ReintentosPorGdebaNoAccesible = 3;
+    private static readonly TimeSpan EsperaAntesDeReintentar = TimeSpan.FromMinutes(5);
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<ExpedienteDetalladoWorker> _logger;
 
@@ -21,36 +25,25 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await this.CerrarEjecucionesInterrumpidasAsync(stoppingToken);
-        ConfiguracionProgramadaWorkerDto configuracionInicial = await this.ObtenerConfiguracionAsync(stoppingToken);
-        TimeSpan intervaloConfigurado = this.ResolverIntervalo(configuracionInicial);
-        DateTimeOffset proximaEjecucionProgramada = await this.ResolverProximaEjecucionProgramadaAsync(intervaloConfigurado, stoppingToken);
-        if (configuracionInicial.Habilitado && configuracionInicial.EjecutarAlIniciar)
-        {
-            await this.EjecutarCorridaProgramadaAsync(configuracionInicial, stoppingToken);
-            proximaEjecucionProgramada = DateTimeOffset.Now.Add(intervaloConfigurado);
-        }
-
+        // Una sola corrida programada por dia, como el descubrimiento: lee lo pendiente (seguidos, movidos y nuevos) y no se repite. Lo que
+        // exceda el lote maximo queda pendiente para la noche siguiente.
+        DateOnly? fechaEjecutada = null;
         while (!stoppingToken.IsCancellationRequested)
         {
             // Ninguna excepcion del ciclo debe tumbar el host (StopHost detendria los tres workers): se loguea y se continua en la proxima vuelta.
             try
             {
                 ConfiguracionProgramadaWorkerDto configuracion = await this.ObtenerConfiguracionAsync(stoppingToken);
-                TimeSpan intervaloActual = this.ResolverIntervalo(configuracion);
-                if (intervaloActual != intervaloConfigurado)
-                {
-                    intervaloConfigurado = intervaloActual;
-                    proximaEjecucionProgramada = DateTimeOffset.Now.Add(intervaloConfigurado);
-                }
-
                 bool ejecutoSolicitudManual = await this.EjecutarSolicitudManualAsync(configuracion, stoppingToken);
-                if (!ejecutoSolicitudManual && configuracion.Habilitado && DateTimeOffset.Now >= proximaEjecucionProgramada)
+                DateOnly fecha = DateOnly.FromDateTime(DateTime.Now);
+                if (!ejecutoSolicitudManual && configuracion.Habilitado && fechaEjecutada != fecha && this.EstaDentroDeLaVentana(configuracion))
                 {
-                    bool corridaCancelada = await this.EjecutarCorridaProgramadaAsync(configuracion, stoppingToken);
-                    // Cancelar es "hoy no va mas": la cadena de corridas no continua y la programacion retoma en la proxima apertura de ventana.
-                    proximaEjecucionProgramada = corridaCancelada
-                        ? this.ProximaAperturaDeVentana(configuracion)
-                        : DateTimeOffset.Now.Add(intervaloConfigurado);
+                    if (!await this.YaSeEjecutoCorridaProgramadaAsync(fecha, stoppingToken))
+                    {
+                        await this.EjecutarCorridaProgramadaAsync(configuracion, stoppingToken);
+                    }
+
+                    fechaEjecutada = fecha;
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -96,14 +89,8 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
         return true;
     }
 
-    private async Task<bool> EjecutarCorridaProgramadaAsync(ConfiguracionProgramadaWorkerDto configuracion, CancellationToken cancellationToken)
+    private async Task EjecutarCorridaProgramadaAsync(ConfiguracionProgramadaWorkerDto configuracion, CancellationToken cancellationToken)
     {
-        if (!this.EstaDentroDeLaVentana(configuracion))
-        {
-            _logger.LogDebug("Se omite el detalle de expedientes programado porque la hora local está fuera de la ventana configurada.");
-            return false;
-        }
-
         using IServiceScope scope = _scopeFactory.CreateScope();
         IWorkerExecutionService ejecucionesWorker = scope.ServiceProvider.GetRequiredService<IWorkerExecutionService>();
         EjecucionWorkerIniciada ejecucion = await ejecucionesWorker.IniciarEjecucionProgramadaAsync(ProcesoWorker.ExpedienteDetallado, cancellationToken);
@@ -111,7 +98,6 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
         {
             DetallarExpedientesPendientesResult resultado = await this.DetallarEnSubLotesAsync(ejecucion.EjecucionId, Math.Max(1, configuracion.TamanoLote ?? 1), OrigenInvocacionGdeba.WorkerProgramado, cancellationToken);
             await this.FinalizarEnScopeLimpioAsync(ejecucion.EjecucionId, this.ResolverEstadoEjecucion(resultado), this.CrearResumenResultado(resultado, Math.Max(1, configuracion.TamanoLote ?? 1), esManual: false), resultado.Procesados, resultado.Detallados, resultado.Errores);
-            return resultado.Cancelada;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -121,13 +107,11 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
         {
             string resumen = CorteGdebaNoAccesible.Registrar(_logger, exception, "el detalle de expedientes");
             await this.FinalizarEnScopeLimpioAsync(ejecucion.EjecucionId, EstadoEjecucionWorker.Fallida, resumen, null, null, 1);
-            return false;
         }
         catch (Exception exception)
         {
             _logger.LogError(exception, "La corrida programada de expediente detallado finalizo con error.");
             await this.FinalizarEnScopeLimpioAsync(ejecucion.EjecucionId, EstadoEjecucionWorker.Fallida, "La corrida programada finalizo con error. Consulte el registro tecnico.", null, null, 1);
-            return false;
         }
     }
 
@@ -144,11 +128,23 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
         int refrescosPendientes = 0;
         bool cancelada = false;
         CorteAccesoGdeba? corte = null;
-        // El lote acota la ejecucion completa; el refresco por modificacion va primero en cada sub-lote, asi lo modificado del dia se trae
-        // antes que el drenaje. Un atraso mayor al lote (p. ej. el saneamiento inicial) se reparte entre corridas: el resumen informa cuantos quedan.
+        int reintentosDeAcceso = 0;
+        bool esperarAntesDeSeguir = false;
+        // El lote es el maximo de la ejecucion completa; en cada sub-lote van primero los seguidos y lo modificado. Si alguna vez lo pendiente
+        // supera el lote, el resto queda para la corrida del dia siguiente: el resumen informa cuantos quedan.
         while (procesados < tamanoLote)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (esperarAntesDeSeguir)
+            {
+                esperarAntesDeSeguir = false;
+                if (await this.EsperarAntesDeReintentarAsync(ejecucionId, cancellationToken))
+                {
+                    cancelada = true;
+                    break;
+                }
+            }
+
             int cantidad = Math.Min(TamanoSubLote, tamanoLote - procesados);
             using IServiceScope scope = _scopeFactory.CreateScope();
             this.ConfigurarAplicacionActual(scope.ServiceProvider);
@@ -164,10 +160,21 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
             pendientesRestantes = resultado.PendientesRestantes;
             refrescosPendientes = resultado.RefrescosPendientes;
             await ejecucionesWorker.RegistrarAvanceEjecucionAsync(ejecucionId, procesados, CancellationToken.None);
-            if (resultado.Corte is not null)
+            if (resultado.Corte is CorteAccesoGdeba corteDelSubLote)
             {
-                corte = resultado.Corte;
-                break;
+                // No se llego a GDEBA. Como la corrida ya no se repite en la noche, es ella misma la que espera y sigue desde el expediente
+                // que quedo sin leer; recien cuando se agotan los reintentos se corta y lo pendiente queda para la corrida siguiente.
+                if (reintentosDeAcceso >= ExpedienteDetalladoWorker.ReintentosPorGdebaNoAccesible)
+                {
+                    corte = corteDelSubLote;
+                    break;
+                }
+
+                reintentosDeAcceso++;
+                esperarAntesDeSeguir = true;
+                _logger.LogWarning("No se pudo llegar a GDEBA al leer el expediente {NumeroExpediente}: {Motivo}. Se espera {MinutosEspera} minutos y se reintenta ({Reintento} de {ReintentosMaximos}).",
+                    corteDelSubLote.NumeroExpediente, corteDelSubLote.Motivo, ExpedienteDetalladoWorker.EsperaAntesDeReintentar.TotalMinutes, reintentosDeAcceso, ExpedienteDetalladoWorker.ReintentosPorGdebaNoAccesible);
+                continue;
             }
 
             if (resultado.Cancelada)
@@ -182,7 +189,26 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
             }
         }
 
-        return new DetallarExpedientesPendientesResult(procesados, detallados, errores, pendientesRestantes, refrescados, refrescosPendientes, cancelada, corte);
+        return new DetallarExpedientesPendientesResult(procesados, detallados, errores, pendientesRestantes, refrescados, refrescosPendientes, cancelada, corte, reintentosDeAcceso);
+    }
+
+    // Espera antes de volver a intentar el acceso a GDEBA. La cancelacion pedida desde la pantalla se atiende tambien durante la espera.
+    private async Task<bool> EsperarAntesDeReintentarAsync(Guid ejecucionId, CancellationToken cancellationToken)
+    {
+        TimeSpan pasoDeEspera = TimeSpan.FromSeconds(15);
+        DateTimeOffset finDeLaEspera = DateTimeOffset.Now.Add(ExpedienteDetalladoWorker.EsperaAntesDeReintentar);
+        while (DateTimeOffset.Now < finDeLaEspera)
+        {
+            await Task.Delay(pasoDeEspera, cancellationToken);
+            using IServiceScope scope = _scopeFactory.CreateScope();
+            IWorkerExecutionService ejecucionesWorker = scope.ServiceProvider.GetRequiredService<IWorkerExecutionService>();
+            if (await ejecucionesWorker.EstaCancelacionSolicitadaAsync(ejecucionId, cancellationToken))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async Task SellarLoteEnScopeLimpioAsync(Guid ejecucionId, int tamanoLote)
@@ -190,12 +216,6 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
         using IServiceScope scope = _scopeFactory.CreateScope();
         IWorkerExecutionService ejecucionesWorker = scope.ServiceProvider.GetRequiredService<IWorkerExecutionService>();
         await ejecucionesWorker.SellarLoteEjecucionAsync(ejecucionId, tamanoLote, CancellationToken.None);
-    }
-
-    private DateTimeOffset ProximaAperturaDeVentana(ConfiguracionProgramadaWorkerDto configuracion)
-    {
-        DateTime manana = DateTime.Today.AddDays(1);
-        return new DateTimeOffset(manana.Add(configuracion.HoraInicioLocal.ToTimeSpan()), DateTimeOffset.Now.Offset);
     }
 
     private async Task FinalizarEnScopeLimpioAsync(Guid ejecucionId, EstadoEjecucionWorker estado, string resumen, int? procesados, int? detallados, int errores)
@@ -224,12 +244,12 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
         }
     }
 
-    private async Task<DateTimeOffset> ResolverProximaEjecucionProgramadaAsync(TimeSpan intervalo, CancellationToken cancellationToken)
+    private async Task<bool> YaSeEjecutoCorridaProgramadaAsync(DateOnly fecha, CancellationToken cancellationToken)
     {
         using IServiceScope scope = _scopeFactory.CreateScope();
         IWorkerExecutionService ejecucionesWorker = scope.ServiceProvider.GetRequiredService<IWorkerExecutionService>();
         DateTimeOffset? ultimaEjecucionProgramada = await ejecucionesWorker.ObtenerUltimaEjecucionProgramadaAsync(ProcesoWorker.ExpedienteDetallado, cancellationToken);
-        return ultimaEjecucionProgramada is DateTimeOffset ultima ? ultima.Add(intervalo) : DateTimeOffset.Now.Add(intervalo);
+        return ultimaEjecucionProgramada is DateTimeOffset ultima && DateOnly.FromDateTime(ultima.LocalDateTime) == fecha;
     }
 
     private void ConfigurarAplicacionActual(IServiceProvider serviceProvider)
@@ -242,7 +262,7 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
     {
         if (resultado.Corte is CorteAccesoGdeba corte)
         {
-            return $"No se pudo llegar a GDEBA al leer {corte.NumeroExpediente}: {corte.Motivo}. Antes del corte se leyeron {resultado.Procesados} expedientes (detallados: {resultado.Detallados}; con error: {resultado.Errores}). Se interrumpió esta corrida; la próxima corrida programada vuelve a intentar.";
+            return $"No se pudo llegar a GDEBA al leer {corte.NumeroExpediente}: {corte.Motivo}. Se reintentó {resultado.ReintentosDeAcceso} veces, con {ExpedienteDetalladoWorker.EsperaAntesDeReintentar.TotalMinutes} minutos de espera cada vez, sin éxito. Antes del corte se leyeron {resultado.Procesados} expedientes (detallados: {resultado.Detallados}; con error: {resultado.Errores}). Lo pendiente queda para la próxima corrida.";
         }
 
         if (resultado.Cancelada)
@@ -258,7 +278,16 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
         }
 
         string tipoEjecucion = esManual ? "Ejecución manual completada." : "Corrida programada completada.";
-        return $"{tipoEjecucion} Expedientes procesados: {resultado.Procesados}. Detallados: {resultado.Detallados} (refrescados por modificación en GDEBA: {resultado.Refrescados}). Errores: {resultado.Errores}. Quedan {resultado.PendientesRestantes} expedientes sin detallar y {resultado.RefrescosPendientes} por refrescar.";
+        return $"{tipoEjecucion} Expedientes procesados: {resultado.Procesados}. Detallados: {resultado.Detallados} (refrescados por modificación en GDEBA: {resultado.Refrescados}). Errores: {resultado.Errores}. Quedan {resultado.PendientesRestantes} expedientes sin detallar y {resultado.RefrescosPendientes} por refrescar.{this.DescribirReintentos(resultado)}";
+    }
+
+    // Deja dicho en el resumen que la corrida tuvo que esperar a GDEBA, aunque haya terminado bien.
+    private string DescribirReintentos(DetallarExpedientesPendientesResult resultado)
+    {
+        if (resultado.ReintentosDeAcceso == 0) return string.Empty;
+
+        string veces = resultado.ReintentosDeAcceso == 1 ? "1 vez" : $"{resultado.ReintentosDeAcceso} veces";
+        return $" Durante la corrida no se pudo llegar a GDEBA {veces}: se esperó {ExpedienteDetalladoWorker.EsperaAntesDeReintentar.TotalMinutes} minutos y se continuó.";
     }
 
     private EstadoEjecucionWorker ResolverEstadoEjecucion(DetallarExpedientesPendientesResult resultado)
@@ -268,11 +297,6 @@ public sealed class ExpedienteDetalladoWorker : BackgroundService
         if (resultado.Cancelada) return EstadoEjecucionWorker.Cancelada;
 
         return resultado.Procesados == 0 ? EstadoEjecucionWorker.Omitida : EstadoEjecucionWorker.Finalizada;
-    }
-
-    private TimeSpan ResolverIntervalo(ConfiguracionProgramadaWorkerDto configuracion)
-    {
-        return TimeSpan.FromMinutes(Math.Max(1, configuracion.IntervaloMinutos ?? 1));
     }
 
     private bool EstaDentroDeLaVentana(ConfiguracionProgramadaWorkerDto configuracion)

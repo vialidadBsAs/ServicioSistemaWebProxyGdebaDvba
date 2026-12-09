@@ -99,7 +99,7 @@ La corrida programada automatica **no se materializa como registro** antes de
 correr. El widget "por ejecutarse" de una corrida automatica es una proyeccion
 calculada a partir de la politica vigente y el historial de ejecuciones:
 
-- Descubrimiento (diaria): si esta habilitado y no corrio en la fecha local, la
+- Descubrimiento y detalle de expedientes (diarias): si esta habilitado y no corrio en la fecha local, la
   proxima corrida es hoy al inicio de la ventana (o de inmediato si ya esta dentro).
 - Enriquecimiento (por intervalo): proxima corrida = ultima corrida persistida mas
   el intervalo, dentro de la ventana.
@@ -132,7 +132,11 @@ Elementos que este diseno requiere, ya implementados:
   descubrimiento; el Worker registra una ejecucion `Omitida` con el operador.
 - Consulta por proceso que alimenta los widgets:
   `GET /api/gdeba/workers/{proceso}/panel`, con configuracion, proyeccion de la
-  corrida automatica, ordenes vivas, ejecuciones del dia e historico.
+  corrida automatica, ordenes vivas y ejecuciones del dia.
+- Historico unico de la pantalla: `GET /api/gdeba/workers/historico`, con las
+  ultimas ejecuciones de todos los procesos en una sola lista ordenada por
+  inicio. No se arma juntando historicos por proceso: como cada proceso corre
+  con distinta frecuencia, esa mezcla quedaba cortada en momentos distintos.
 
 Se conserva sin cambios el modelo de `EjecucionWorker` y sus resultados por
 trata-estado, la politica persistida en `Worker_ConfiguracionesProgramadas` y la
@@ -147,9 +151,11 @@ humano lo abria en pantalla. Este worker detalla expedientes de forma programada
 
 Definiciones acordadas:
 
-- **Proceso**: `ProcesoWorker.ExpedienteDetallado`. Programacion por intervalo
-  con lote, igual que el enriquecimiento documental (intervalo, tamano de lote,
-  ventana horaria, ejecutar al iniciar).
+- **Proceso**: `ProcesoWorker.ExpedienteDetallado`. Nacio con programacion por
+  intervalo con lote, igual que el enriquecimiento documental. Desde el
+  9/12/2026 corre una sola vez por dia dentro de su ventana, como el
+  descubrimiento: no tiene intervalo ni ejecucion al iniciar, y el lote es el
+  maximo de expedientes de esa corrida.
 - **Sin alcance de datos propio**: no se configura por temas ni tratas. Procesa
   todos los expedientes descubiertos, completando por orden de deteccion, del
   mas viejo al mas nuevo (`ExpedienteCacheControl.FechaPrimeraDeteccion`).

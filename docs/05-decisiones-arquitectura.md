@@ -257,7 +257,10 @@ acceso: si el servicio de tokens de IOP no lo entrega (ese dia respondio 503 y
 Esas invocaciones no consumen cuota. Ante esa condicion cada corrida de worker
 se corta en la primera llamada y queda `Fallida` con el motivo; no hay
 reintentos ni pausas fuera de la agenda configurada: la proxima corrida
-programada vuelve a intentar en su turno.
+programada vuelve a intentar en su turno. Desde el 9/12/2026 el detalle de
+expedientes es la excepcion: corre una sola vez por dia y, si no llega a GDEBA,
+espera 5 minutos y reintenta hasta 3 veces dentro de la misma corrida antes de
+cortarla.
 
 Contexto:
 

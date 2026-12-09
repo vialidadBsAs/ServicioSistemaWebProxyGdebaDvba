@@ -43,7 +43,7 @@ public sealed class ResumenActividadWorkerReadStore : IResumenActividadWorkerRea
 
             Dictionary<EstadoEjecucionWorker, int> ejecucionesPorEstado = cantidades.Where(x => x.Proceso == configuracion.Proceso).ToDictionary(x => x.Estado, x => x.Cantidad);
             resumenes.Add(new ResumenActividadWorkerDto(
-                configuracion.Proceso, configuracion.Habilitado, configuracion.HoraInicioLocal, configuracion.HoraFinLocal, configuracion.IntervaloMinutos,
+                configuracion.Proceso, configuracion.Habilitado, configuracion.HoraInicioLocal, configuracion.HoraFinLocal, ConfiguracionProgramadaWorker.EsCorridaDiaria(configuracion.Proceso) ? null : configuracion.IntervaloMinutos,
                 ejecucionesPorEstado, ultimaEjecucion));
         }
 
