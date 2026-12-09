@@ -268,8 +268,16 @@ public sealed class WorkersController : ControllerBase
         return this.NoContent();
     }
 
+    // Historico unico de ejecuciones: todos los procesos en una sola lista ordenada por inicio.
+    [HttpGet("historico")]
+    public async Task<ActionResult<IReadOnlyCollection<EjecucionWorkerResponse>>> ConsultarHistorico([FromQuery] int? cantidad, CancellationToken cancellationToken)
+    {
+        IReadOnlyCollection<EjecucionWorkerDto> historico = await _panelEjecucionesWorkerReadStore.ConsultarHistoricoAsync(cantidad ?? 200, cancellationToken);
+        return this.Ok(historico.Select(EjecucionWorkerResponse.Create).ToArray());
+    }
+
     [HttpGet("{proceso}/panel")]
-    public async Task<ActionResult<PanelEjecucionesWorkerResponse>> ConsultarPanel(string proceso, [FromQuery] int? cantidadHistorico, CancellationToken cancellationToken)
+    public async Task<ActionResult<PanelEjecucionesWorkerResponse>> ConsultarPanel(string proceso, CancellationToken cancellationToken)
     {
         if (!WorkersController.TryResolverProceso(proceso, out var procesoWorker))
         {
@@ -278,7 +286,7 @@ public sealed class WorkersController : ControllerBase
 
         try
         {
-            ConsultaPanelEjecucionesWorkerResult resultado = await _panelEjecucionesWorkerReadStore.ConsultarAsync(procesoWorker, cantidadHistorico ?? 30, cancellationToken);
+            ConsultaPanelEjecucionesWorkerResult resultado = await _panelEjecucionesWorkerReadStore.ConsultarAsync(procesoWorker, cancellationToken);
             return this.Ok(PanelEjecucionesWorkerResponse.Create(resultado));
         }
         catch (InvalidOperationException exception)

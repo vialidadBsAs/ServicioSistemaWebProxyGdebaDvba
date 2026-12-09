@@ -132,7 +132,11 @@ Elementos que este diseno requiere, ya implementados:
   descubrimiento; el Worker registra una ejecucion `Omitida` con el operador.
 - Consulta por proceso que alimenta los widgets:
   `GET /api/gdeba/workers/{proceso}/panel`, con configuracion, proyeccion de la
-  corrida automatica, ordenes vivas, ejecuciones del dia e historico.
+  corrida automatica, ordenes vivas y ejecuciones del dia.
+- Historico unico de la pantalla: `GET /api/gdeba/workers/historico`, con las
+  ultimas ejecuciones de todos los procesos en una sola lista ordenada por
+  inicio. No se arma juntando historicos por proceso: como cada proceso corre
+  con distinta frecuencia, esa mezcla quedaba cortada en momentos distintos.
 
 Se conserva sin cambios el modelo de `EjecucionWorker` y sus resultados por
 trata-estado, la politica persistida en `Worker_ConfiguracionesProgramadas` y la

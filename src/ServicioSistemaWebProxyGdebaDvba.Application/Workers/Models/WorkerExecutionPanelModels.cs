@@ -20,5 +20,4 @@ public sealed record ConsultaPanelEjecucionesWorkerResult(
     ProyeccionCorridaAutomaticaDto CorridaAutomatica,
     int? PendientesDeProceso,
     IReadOnlyCollection<SolicitudEjecucionWorkerDto> OrdenesManualesVivas,
-    IReadOnlyCollection<EjecucionWorkerDto> EjecucionesDelDia,
-    IReadOnlyCollection<EjecucionWorkerDto> Historico);
+    IReadOnlyCollection<EjecucionWorkerDto> EjecucionesDelDia);

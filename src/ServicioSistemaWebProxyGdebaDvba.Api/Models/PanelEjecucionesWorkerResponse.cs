@@ -18,8 +18,7 @@ public sealed record PanelEjecucionesWorkerResponse(
     ProyeccionCorridaAutomaticaResponse CorridaAutomatica,
     int? PendientesDeProceso,
     IReadOnlyCollection<SolicitudEjecucionWorkerResponse> OrdenesManualesVivas,
-    IReadOnlyCollection<EjecucionWorkerResponse> EjecucionesDelDia,
-    IReadOnlyCollection<EjecucionWorkerResponse> Historico)
+    IReadOnlyCollection<EjecucionWorkerResponse> EjecucionesDelDia)
 {
     public static PanelEjecucionesWorkerResponse Create(ConsultaPanelEjecucionesWorkerResult resultado)
     {
@@ -29,7 +28,6 @@ public sealed record PanelEjecucionesWorkerResponse(
             ProyeccionCorridaAutomaticaResponse.Create(resultado.CorridaAutomatica),
             resultado.PendientesDeProceso,
             resultado.OrdenesManualesVivas.Select(SolicitudEjecucionWorkerResponse.Create).ToArray(),
-            resultado.EjecucionesDelDia.Select(EjecucionWorkerResponse.Create).ToArray(),
-            resultado.Historico.Select(EjecucionWorkerResponse.Create).ToArray());
+            resultado.EjecucionesDelDia.Select(EjecucionWorkerResponse.Create).ToArray());
     }
 }

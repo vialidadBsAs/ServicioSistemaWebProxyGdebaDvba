@@ -9,6 +9,8 @@ namespace ServicioSistemaWebProxyGdebaDvba.Application.Workers.ReadStores;
 
 public sealed class PanelEjecucionesWorkerReadStore : IPanelEjecucionesWorkerReadStore
 {
+    private const int MaximoHistorico = 500;
+
     private readonly IRepository<ConfiguracionProgramadaWorker> _configuracionRepository;
     private readonly IRepository<SolicitudEjecucionWorker> _solicitudRepository;
     private readonly IRepository<EjecucionWorker> _ejecucionRepository;
@@ -32,7 +34,7 @@ public sealed class PanelEjecucionesWorkerReadStore : IPanelEjecucionesWorkerRea
         _resultadoDescubrimientoRepository = resultadoDescubrimientoRepository;
     }
 
-    public async Task<ConsultaPanelEjecucionesWorkerResult> ConsultarAsync(ProcesoWorker proceso, int cantidadHistorico, CancellationToken cancellationToken)
+    public async Task<ConsultaPanelEjecucionesWorkerResult> ConsultarAsync(ProcesoWorker proceso, CancellationToken cancellationToken)
     {
         ConfiguracionProgramadaWorker? configuracion = await _configuracionRepository.Query().FirstOrDefaultAsync(x => x.Proceso == proceso, cancellationToken);
         if (configuracion is null)
@@ -54,18 +56,12 @@ public sealed class PanelEjecucionesWorkerReadStore : IPanelEjecucionesWorkerRea
             .OrderBy(x => x.FechaSolicitud)
             .SelectAsync(cancellationToken);
 
-        EjecucionWorker[] historico = (await _ejecucionRepository.Query()
-            .Where(x => x.Proceso == proceso)
+        EjecucionWorker[] ejecucionesDelDia = (await _ejecucionRepository.Query()
+            .Where(x => x.Proceso == proceso && x.FechaInicio >= inicioDelDia && x.FechaInicio < finDelDia)
             .OrderByDescending(x => x.FechaInicio)
-            .Take(Math.Clamp(cantidadHistorico, 1, 200))
             .SelectAsync(cancellationToken))
             .ToArray();
-        EjecucionWorker[] ejecucionesDelDia = historico.Where(x => x.FechaInicio >= inicioDelDia && x.FechaInicio < finDelDia).ToArray();
-
-        Guid[] solicitudIds = historico.Where(x => x.SolicitudEjecucionWorkerId is not null).Select(x => x.SolicitudEjecucionWorkerId!.Value).Distinct().ToArray();
-        Dictionary<Guid, SolicitudEjecucionWorker> solicitudesPorId = solicitudIds.Length == 0
-            ? new Dictionary<Guid, SolicitudEjecucionWorker>()
-            : (await _solicitudRepository.Query().Where(x => solicitudIds.Contains(x.Id)).SelectAsync(cancellationToken)).ToDictionary(x => x.Id);
+        Dictionary<Guid, SolicitudEjecucionWorker> solicitudesPorId = await this.CargarSolicitudesManualesAsync(ejecucionesDelDia, cancellationToken);
 
         EjecucionWorker? ultimaCorridaAutomatica = (await _ejecucionRepository.Query()
             .Where(x => x.Proceso == proceso && x.Origen == OrigenInvocacionGdeba.WorkerProgramado)
@@ -82,7 +78,7 @@ public sealed class PanelEjecucionesWorkerReadStore : IPanelEjecucionesWorkerRea
             : null;
 
         // El avance del descubrimiento en curso se deriva de los resultados por trata y estado ya confirmados; no se persiste estado transitorio en la ejecucion.
-        Dictionary<Guid, AvanceDescubrimiento> avancePorEjecucion = await this.CargarAvanceDescubrimientoAsync(historico, cancellationToken);
+        Dictionary<Guid, AvanceDescubrimiento> avancePorEjecucion = await this.CargarAvanceDescubrimientoAsync(ejecucionesDelDia, cancellationToken);
 
         ConfiguracionProgramadaWorkerDto configuracionDto = PanelEjecucionesWorkerReadStore.MapearConfiguracion(configuracion);
         return new ConsultaPanelEjecucionesWorkerResult(
@@ -91,8 +87,28 @@ public sealed class PanelEjecucionesWorkerReadStore : IPanelEjecucionesWorkerRea
             PanelEjecucionesWorkerReadStore.ProyectarCorridaAutomatica(configuracionDto, ultimaCorridaAutomatica, omisionDelDia, ahora),
             pendientesDeProceso,
             ordenesManualesVivas.Select(PanelEjecucionesWorkerReadStore.MapearSolicitud).ToArray(),
-            ejecucionesDelDia.Select(x => PanelEjecucionesWorkerReadStore.MapearEjecucion(x, solicitudesPorId, avancePorEjecucion.GetValueOrDefault(x.Id))).ToArray(),
-            historico.Select(x => PanelEjecucionesWorkerReadStore.MapearEjecucion(x, solicitudesPorId, avancePorEjecucion.GetValueOrDefault(x.Id))).ToArray());
+            ejecucionesDelDia.Select(x => PanelEjecucionesWorkerReadStore.MapearEjecucion(x, solicitudesPorId, avancePorEjecucion.GetValueOrDefault(x.Id))).ToArray());
+    }
+
+    public async Task<IReadOnlyCollection<EjecucionWorkerDto>> ConsultarHistoricoAsync(int cantidad, CancellationToken cancellationToken)
+    {
+        // Una sola lista para todos los procesos: el corte por cantidad cae en un unico momento y no deja huecos entre procesos de distinta frecuencia.
+        EjecucionWorker[] historico = (await _ejecucionRepository.Query()
+            .OrderByDescending(x => x.FechaInicio)
+            .Take(Math.Clamp(cantidad, 1, PanelEjecucionesWorkerReadStore.MaximoHistorico))
+            .SelectAsync(cancellationToken))
+            .ToArray();
+        Dictionary<Guid, SolicitudEjecucionWorker> solicitudesPorId = await this.CargarSolicitudesManualesAsync(historico, cancellationToken);
+        Dictionary<Guid, AvanceDescubrimiento> avancePorEjecucion = await this.CargarAvanceDescubrimientoAsync(historico, cancellationToken);
+        return historico.Select(x => PanelEjecucionesWorkerReadStore.MapearEjecucion(x, solicitudesPorId, avancePorEjecucion.GetValueOrDefault(x.Id))).ToArray();
+    }
+
+    private async Task<Dictionary<Guid, SolicitudEjecucionWorker>> CargarSolicitudesManualesAsync(EjecucionWorker[] ejecuciones, CancellationToken cancellationToken)
+    {
+        Guid[] solicitudIds = ejecuciones.Where(x => x.SolicitudEjecucionWorkerId is not null).Select(x => x.SolicitudEjecucionWorkerId!.Value).Distinct().ToArray();
+        return solicitudIds.Length == 0
+            ? new Dictionary<Guid, SolicitudEjecucionWorker>()
+            : (await _solicitudRepository.Query().Where(x => solicitudIds.Contains(x.Id)).SelectAsync(cancellationToken)).ToDictionary(x => x.Id);
     }
 
     private async Task<Dictionary<Guid, AvanceDescubrimiento>> CargarAvanceDescubrimientoAsync(EjecucionWorker[] ejecuciones, CancellationToken cancellationToken)
