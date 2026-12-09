@@ -146,7 +146,7 @@ public sealed class PanelEjecucionesWorkerReadStore : IPanelEjecucionesWorkerRea
         }
 
         DateOnly hoy = DateOnly.FromDateTime(ahora.LocalDateTime);
-        if (configuracion.Proceso == ProcesoWorker.DescubrimientoExpedientes)
+        if (ConfiguracionProgramadaWorker.EsCorridaDiaria(configuracion.Proceso))
         {
             DateTimeOffset proximaManana = PanelEjecucionesWorkerReadStore.EnFechaLocal(hoy.AddDays(1), configuracion.HoraInicioLocal);
             if (ultimaCorrida is not null && DateOnly.FromDateTime(ultimaCorrida.FechaInicio.LocalDateTime) == hoy)

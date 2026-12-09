@@ -257,7 +257,7 @@ El limite diario autorizado se obtiene exclusivamente de la configuracion persis
 
 La planificacion operativa de cada Worker se guarda en `Worker_ConfiguracionesProgramadas`: hay una fila por proceso tecnico y una estructura comun de datos. Incluye habilitacion, ventana horaria, reserva diaria y los parametros particulares que correspondan; los no aplicables permanecen nulos. Los nombres tecnicos de los procesos siguen definidos por `ProcesoWorker`, porque determinan la implementacion que se ejecuta. La API administrativa permite consultar y actualizar la configuracion y cada Worker la relee al comenzar su ciclo de un minuto, sin reiniciar el host.
 
-La planificacion tambien es resistente a reinicios del host Worker. Antes de decidir una corrida programada, cada Worker consulta la ultima ejecucion con origen `WorkerProgramado` en `Worker_Ejecuciones` mediante `IWorkerExecutionService`. El descubrimiento de expedientes no repite la corrida diaria si ya existe una ejecucion programada con fecha local del dia, y el enriquecimiento documental calcula su proxima ejecucion a partir de la ultima corrida persistida mas el intervalo configurado, en lugar de reiniciar el intervalo en cada arranque.
+La planificacion tambien es resistente a reinicios del host Worker. Antes de decidir una corrida programada, cada Worker consulta la ultima ejecucion con origen `WorkerProgramado` en `Worker_Ejecuciones` mediante `IWorkerExecutionService`. El descubrimiento de expedientes y el detalle de expedientes no repiten la corrida diaria si ya existe una ejecucion programada con fecha local del dia, y el enriquecimiento documental calcula su proxima ejecucion a partir de la ultima corrida persistida mas el intervalo configurado, en lugar de reiniciar el intervalo en cada arranque.
 
 Al arrancar, cada Worker cierra ademas las ejecuciones de su proceso que quedaron en `EnEjecucion` por un corte abrupto del host: las marca como `Fallida` con un resumen que indica la interrupcion, junto con la solicitud manual asociada si existiera. Es un cierre administrativo del registro para que el monitoreo quede consistente; no reintenta el trabajo pendiente. Las unidades trata-estado confirmadas antes del corte permanecen persistidas y una ejecucion cerrada de este modo sigue contando como el intento programado del dia.
 
@@ -276,13 +276,17 @@ de trata (la misma configuracion del descubrimiento):
    14 mil expedientes, la fecha refleja todo pase o documento vinculado (puede
    moverse sin novedad visible, por ejemplo una reasignacion de tarea, pero
    nunca al reves).
-3. Drenaje de nunca detallados, del caratulado mas nuevo al mas viejo.
+3. Nunca detallados, del caratulado mas nuevo al mas viejo. Desde el 4/12/2026
+   no hay drenaje del historico: son los que el descubrimiento trae como nuevos.
 
-El lote por intervalo acota la corrida completa y el refresco va primero: con el
-volumen medido (50 a 250 modificados por dia habil) lo que GDEBA toco el dia
-anterior entra entero en la primera corrida de la noche y el drenaje usa el
-resto; un atraso mayor al lote se reparte entre corridas y el resumen informa
-cuantos refrescos quedan. El vencimiento por calendario del cache queda como
+Desde el 9/12/2026 corre una sola vez por dia dentro de su ventana, despues del
+descubrimiento, y no se repite por intervalo (`ConfiguracionProgramadaWorker.EsCorridaDiaria`).
+El lote es el maximo de expedientes de esa corrida: con el volumen medido (50 a
+250 modificados por dia habil) lo pendiente entra entero; si alguna vez lo
+supera, el resto queda para la corrida del dia siguiente y el resumen informa
+cuantos quedan. Como ya no hay una corrida posterior en la misma noche, ante
+una falla de acceso a GDEBA la propia corrida espera 5 minutos y sigue desde el
+expediente pendiente, hasta 3 veces, antes de cortarse. El vencimiento por calendario del cache queda como
 respaldo para lo que el descubrimiento no alcanza (otras reparticiones,
 aperturas manuales por numero); la apertura interactiva no cambia. No tiene
 alcance de datos configurable y las invocaciones quedan registradas por el

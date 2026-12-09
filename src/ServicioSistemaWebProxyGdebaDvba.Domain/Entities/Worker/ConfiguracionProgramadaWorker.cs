@@ -27,11 +27,27 @@ public sealed class ConfiguracionProgramadaWorker : DomainEntity
     public int? DiasPausaSinResultados { get; private set; }
     public bool OmitirConsultasRealizadasEnElDia { get; private set; }
 
+    // Procesos que corren una sola vez por dia dentro de su ventana; el resto se repite por intervalo.
+    public static bool EsCorridaDiaria(ProcesoWorker proceso)
+    {
+        return proceso is ProcesoWorker.DescubrimientoExpedientes or ProcesoWorker.ExpedienteDetallado;
+    }
+
     public void Actualizar(bool habilitado, TimeOnly horaInicioLocal, TimeOnly horaFinLocal, int cupoReservaDiaria, int? intervaloMinutos, bool ejecutarAlIniciar, int? tamanoLote, int? consultasVaciasParaPausa, int? diasPausaSinResultados, bool omitirConsultasRealizadasEnElDia)
     {
         if (cupoReservaDiaria < 0) throw new ArgumentOutOfRangeException(nameof(cupoReservaDiaria), "La reserva diaria no puede ser negativa.");
 
-        if (Proceso is ProcesoWorker.EnriquecimientoDetalleDocumental or ProcesoWorker.ExpedienteDetallado)
+        if (Proceso == ProcesoWorker.ExpedienteDetallado)
+        {
+            // Corrida diaria: no tiene intervalo ni arranque al iniciar. El lote es el maximo de expedientes que lee una corrida.
+            if (tamanoLote is null or < 1) throw new ArgumentOutOfRangeException(nameof(tamanoLote), "El tamaño de lote debe ser mayor a cero.");
+            intervaloMinutos = null;
+            ejecutarAlIniciar = false;
+            consultasVaciasParaPausa = null;
+            diasPausaSinResultados = null;
+            omitirConsultasRealizadasEnElDia = false;
+        }
+        else if (Proceso == ProcesoWorker.EnriquecimientoDetalleDocumental)
         {
             if (intervaloMinutos is null or < 1) throw new ArgumentOutOfRangeException(nameof(intervaloMinutos), "El intervalo debe ser mayor a cero.");
             if (tamanoLote is null or < 1) throw new ArgumentOutOfRangeException(nameof(tamanoLote), "El tamaño de lote debe ser mayor a cero.");

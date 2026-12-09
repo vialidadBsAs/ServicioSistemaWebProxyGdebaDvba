@@ -99,7 +99,7 @@ La corrida programada automatica **no se materializa como registro** antes de
 correr. El widget "por ejecutarse" de una corrida automatica es una proyeccion
 calculada a partir de la politica vigente y el historial de ejecuciones:
 
-- Descubrimiento (diaria): si esta habilitado y no corrio en la fecha local, la
+- Descubrimiento y detalle de expedientes (diarias): si esta habilitado y no corrio en la fecha local, la
   proxima corrida es hoy al inicio de la ventana (o de inmediato si ya esta dentro).
 - Enriquecimiento (por intervalo): proxima corrida = ultima corrida persistida mas
   el intervalo, dentro de la ventana.
@@ -151,9 +151,11 @@ humano lo abria en pantalla. Este worker detalla expedientes de forma programada
 
 Definiciones acordadas:
 
-- **Proceso**: `ProcesoWorker.ExpedienteDetallado`. Programacion por intervalo
-  con lote, igual que el enriquecimiento documental (intervalo, tamano de lote,
-  ventana horaria, ejecutar al iniciar).
+- **Proceso**: `ProcesoWorker.ExpedienteDetallado`. Nacio con programacion por
+  intervalo con lote, igual que el enriquecimiento documental. Desde el
+  9/12/2026 corre una sola vez por dia dentro de su ventana, como el
+  descubrimiento: no tiene intervalo ni ejecucion al iniciar, y el lote es el
+  maximo de expedientes de esa corrida.
 - **Sin alcance de datos propio**: no se configura por temas ni tratas. Procesa
   todos los expedientes descubiertos, completando por orden de deteccion, del
   mas viejo al mas nuevo (`ExpedienteCacheControl.FechaPrimeraDeteccion`).

@@ -242,6 +242,10 @@ La ubicacion transversal no elimina la separacion de responsabilidades:
   `RefrescoManual`). Los procesos (`WorkerProgramado`, `Administrativo`,
   `Mensajeria`) no las usan: si una llamada no llega a GDEBA se corta esa corrida
   con su motivo y la siguiente intenta de nuevo, sin memoria de la anterior.
+- El detalle de expedientes corre una sola vez por dia (no se repite por
+  intervalo); el lote es el maximo de esa corrida. Por eso, si no llega a GDEBA,
+  la misma corrida espera 5 minutos y sigue desde el expediente pendiente, hasta
+  3 veces; recien entonces se corta y lo pendiente queda para el dia siguiente.
 - La medicion HTTP/SOAP pertenece a Infrastructure.
 - El registro, las reglas de cuota y las consultas pertenecen al modulo
   transversal de Application/Domain.
