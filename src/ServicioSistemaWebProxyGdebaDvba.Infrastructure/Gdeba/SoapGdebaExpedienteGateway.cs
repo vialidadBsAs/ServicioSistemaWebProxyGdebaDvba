@@ -207,6 +207,7 @@ public sealed class SoapGdebaExpedienteGateway : IGdebaExpedienteGateway
             envelope);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
+        request.Options.Set(GdebaConexionHandler.OrigenDelPedido, contextoInvocacion.Origen);
         if (!string.IsNullOrWhiteSpace(operationContractOptions?.SoapAction))
         {
             request.Headers.Add("SOAPAction", operationContractOptions.SoapAction);

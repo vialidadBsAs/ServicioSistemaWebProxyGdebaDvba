@@ -42,6 +42,11 @@ public sealed class SensorConexionGdebaHeaderMiddleware
     // Codigo estable que lee el front; tambien lo informa api/gdeba/estado.
     public static string CodigoDeOrigen(OrigenGdebaNoAccesible origen)
     {
-        return origen == OrigenGdebaNoAccesible.CredencialesIop ? "credenciales-iop" : "servicio-gdeba";
+        return origen switch
+        {
+            OrigenGdebaNoAccesible.CredencialesIop => "credenciales-iop",
+            OrigenGdebaNoAccesible.ServicioGdeba => "servicio-gdeba",
+            _ => "conexion-iop"
+        };
     }
 }

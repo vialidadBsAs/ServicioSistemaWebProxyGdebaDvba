@@ -1,4 +1,3 @@
-using System.Net.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -12,7 +11,9 @@ using ServicioSistemaWebProxyGdebaDvba.Domain.ValueObjects;
 namespace ServicioSistemaWebProxyGdebaDvba.Infrastructure.Transversales.Conexion;
 
 /// <summary>
-/// Circuit breaker de conexion con GDEBA. Estado en memoria del proceso (singleton).
+/// Marca de conexion con GDEBA. Estado en memoria del proceso (singleton).
+/// No decide cuando se llega o no a GDEBA: eso lo informa el paso de conexion de cada pedido. Aca solo se guarda el estado y se
+/// garantiza que una desconexion no se declare si alguien llego a GDEBA en el medio.
 /// La sonda de reconexion es unica (single-flight con Interlocked) y respeta el freno configurado.
 /// </summary>
 public sealed class SensorConexionGdeba : ISensorConexionGdeba
@@ -20,9 +21,11 @@ public sealed class SensorConexionGdeba : ISensorConexionGdeba
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<SensorConexionGdeba> _logger;
     private readonly long _intervaloSondaMs;
+    private readonly object _cambioDeEstado = new();
 
     private volatile bool _accesible = true;
-    private volatile int _origenFalla = (int)OrigenGdebaNoAccesible.ServicioGdeba;
+    private volatile int _origenFalla = (int)OrigenGdebaNoAccesible.ConexionIop;
+    private long _exitosRegistrados;
     private int _sondaEnCurso;
     // Marca de "todavia no corrio ninguna sonda": el freno solo se aplica a partir de la primera.
     private const long SinSondaPrevia = long.MinValue;
@@ -37,14 +40,33 @@ public sealed class SensorConexionGdeba : ISensorConexionGdeba
 
     public bool Accesible => _accesible;
 
-    public void RegistrarExito() => _accesible = true;
-
     public OrigenGdebaNoAccesible? OrigenFalla => _accesible ? null : (OrigenGdebaNoAccesible)_origenFalla;
 
-    public void RegistrarFalloConexion(OrigenGdebaNoAccesible origen)
+    public long ExitosRegistrados => Interlocked.Read(ref _exitosRegistrados);
+
+    public void RegistrarExito()
     {
-        _origenFalla = (int)origen;
-        _accesible = false;
+        lock (_cambioDeEstado)
+        {
+            _exitosRegistrados++;
+            _accesible = true;
+        }
+    }
+
+    public bool DeclararDesconexion(OrigenGdebaNoAccesible origen, long exitosAlEmpezar)
+    {
+        // Bajo el mismo candado que el exito: un pedido que llega justo ahora no puede quedar tapado por esta declaracion.
+        lock (_cambioDeEstado)
+        {
+            if (_exitosRegistrados != exitosAlEmpezar)
+            {
+                return false;
+            }
+
+            _origenFalla = (int)origen;
+            _accesible = false;
+            return true;
+        }
     }
 
     public void SondearSiCorresponde(string numeroGdebaCompleto)
@@ -74,15 +96,20 @@ public sealed class SensorConexionGdeba : ISensorConexionGdeba
         _ = Task.Run(() => this.EjecutarSondaAsync(numeroGdebaCompleto));
     }
 
+    // Un intento real contra GDEBA con la marca encendida. El resultado lo informa a la marca el paso de conexion por el que sale el
+    // pedido: cualquier respuesta, aun de error, prueba que se llega y la apaga; si no se llega, queda encendida.
     private async Task EjecutarSondaAsync(string numeroGdebaCompleto)
     {
         try
         {
-            await this.IntentarAccesoAsync(numeroGdebaCompleto, OrigenInvocacionGdeba.Interactiva, CancellationToken.None);
+            using IServiceScope scope = _scopeFactory.CreateScope();
+            IGdebaExpedienteGateway gateway = scope.ServiceProvider.GetRequiredService<IGdebaExpedienteGateway>();
+            await gateway.ConsultarExpedienteDetalladoAsync(NumeroGdebaCompleto.Create(numeroGdebaCompleto), ContextoInvocacionGdeba.Crear(OrigenInvocacionGdeba.Interactiva), CancellationToken.None);
         }
-        catch (Exception ex) when (GdebaNoAccesibleException.EsNoAccesible(ex))
+        catch (Exception ex) when (ex is GdebaOperationException || GdebaNoAccesibleException.EsNoAccesible(ex))
         {
-            // Sigue caido o el gateway sigue rechazando el acceso (ya quedo registrado): la proxima actividad volvera a intentar pasado el freno.
+            // GDEBA contesto con un error (el enlace esta vivo y la marca ya quedo apagada) o sigue sin llegarse: la proxima actividad
+            // volvera a intentar pasado el freno.
         }
         catch (Exception ex)
         {
@@ -91,33 +118,6 @@ public sealed class SensorConexionGdeba : ISensorConexionGdeba
         finally
         {
             Interlocked.Exchange(ref _sondaEnCurso, 0);
-        }
-    }
-
-    // Un intento real contra GDEBA. Cualquier respuesta, aun de error, prueba que se llega: restablece el sensor. Si no se llega, el sensor
-    // queda caido con su origen y la falla se relanza para que quien llama conozca el motivo.
-    private async Task IntentarAccesoAsync(string numeroGdebaCompleto, OrigenInvocacionGdeba origen, CancellationToken cancellationToken)
-    {
-        try
-        {
-            using IServiceScope scope = _scopeFactory.CreateScope();
-            IGdebaExpedienteGateway gateway = scope.ServiceProvider.GetRequiredService<IGdebaExpedienteGateway>();
-            await gateway.ConsultarExpedienteDetalladoAsync(NumeroGdebaCompleto.Create(numeroGdebaCompleto), ContextoInvocacionGdeba.Crear(origen), cancellationToken);
-            this.RegistrarExito();
-        }
-        catch (GdebaOperationException ex) when (!GdebaNoAccesibleException.EsNoAccesible(ex))
-        {
-            // GDEBA respondio aunque haya rechazado el pedido: el enlace esta vivo.
-            this.RegistrarExito();
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (GdebaNoAccesibleException.EsNoAccesible(ex))
-        {
-            this.RegistrarFalloConexion(GdebaNoAccesibleException.DeterminarOrigen(ex));
-            throw;
         }
     }
 }
