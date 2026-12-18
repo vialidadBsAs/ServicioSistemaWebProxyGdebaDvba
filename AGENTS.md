@@ -237,6 +237,12 @@ La ubicacion transversal no elimina la separacion de responsabilidades:
   HTTP: sin token el pedido nunca llega a GDEBA). Un error devuelto por GDEBA
   (500, 404, SOAP Fault), aunque tarde ~30 s, es falla de ese pedido y nunca
   corta ni pausa una corrida. No se agrega timeout propio (`docs/11`).
+- La marca de "sin conexion" de la pantalla la decide solo el paso de conexion
+  (`GdebaConexionHandler`): un pedido que no llega se repite hasta 3 intentos y la
+  marca se enciende solo si los 3 fallan y en ese lapso nadie llego a GDEBA. Un
+  pedido que falla una vez nunca deja a todos con la copia local. Los servicios y
+  el middleware no encienden ni apagan la marca. Es una sola marca con un motivo:
+  sin conexion con IOP, IOP no autoriza el acceso o GDEBA no responde (503).
 - La marca de "GDEBA no accesible" (sensor de conexion) y la respuesta desde la
   copia local son solo para una persona que espera en pantalla (`Interactiva`,
   `RefrescoManual`). Los procesos (`WorkerProgramado`, `Administrativo`,

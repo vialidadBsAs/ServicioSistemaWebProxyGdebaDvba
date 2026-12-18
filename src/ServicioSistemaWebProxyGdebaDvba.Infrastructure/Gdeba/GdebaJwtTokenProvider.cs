@@ -128,8 +128,8 @@ internal sealed class GdebaJwtTokenProvider : IGdebaJwtTokenProvider
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", basicCredentials);
         request.Content = new StringContent(string.Empty, Encoding.UTF8, "application/json");
 
-        // Toda falla en este paso es de origen "credenciales IOP": el pedido a GDEBA no llego a enviarse. Incluye la falta de respuesta
-        // del servicio de tokens; la cancelacion pedida por quien llama se deja pasar.
+        // Sin token el pedido a GDEBA no llega a enviarse. Si el servicio de tokens no responde, el corte es "sin conexion con IOP";
+        // si responde y no entrega el token, es "IOP no autoriza". La cancelacion pedida por quien llama se deja pasar.
         HttpResponseMessage response;
         try
         {
@@ -138,7 +138,7 @@ internal sealed class GdebaJwtTokenProvider : IGdebaJwtTokenProvider
         catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             _logger.LogWarning(ex, "El servicio de tokens de IOP no respondio ({TipoFalla}: {Detalle}).", ex.GetType().Name, ex.Message);
-            throw new GdebaNoAccesibleException("el servicio de tokens de IOP no respondio", OrigenGdebaNoAccesible.CredencialesIop, ex);
+            throw new GdebaNoAccesibleException("el servicio de tokens de IOP no respondio", OrigenGdebaNoAccesible.ConexionIop, ex);
         }
 
         using HttpResponseMessage respuestaDescartable = response;

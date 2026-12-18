@@ -82,6 +82,7 @@ public sealed class SoapGdebaTipoDocumentoGateway : IGdebaTipoDocumentoGateway
         _logger.LogInformation("Invocando operacion SOAP GDEBA {Operacion} en {Endpoint}.", OperacionConsultarTipoDocumento, endpoint);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
+        request.Options.Set(GdebaConexionHandler.OrigenDelPedido, contextoInvocacion.Origen);
         if (!string.IsNullOrWhiteSpace(operationContractOptions?.SoapAction))
         {
             request.Headers.Add("SOAPAction", operationContractOptions.SoapAction);

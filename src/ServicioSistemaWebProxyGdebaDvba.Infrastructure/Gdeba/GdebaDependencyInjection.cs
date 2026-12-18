@@ -16,11 +16,14 @@ public static class GdebaDependencyInjection
 
         services.Configure<GdebaOptions>(section);
         services.Configure<GdebaConexionOptions>(configuration.GetSection(GdebaConexionOptions.SectionName));
-        // Sensor de conexion (circuit breaker): estado compartido del proceso.
+        // Marca de conexion de la pantalla: estado compartido del proceso. La decide el paso de conexion de cada pedido.
         services.AddSingleton<ISensorConexionGdeba, SensorConexionGdeba>();
+        services.AddSingleton<ConfirmacionDesconexionGdeba>();
         services.AddScoped<IGdebaExecutionContext, GdebaExecutionContext>();
         services.AddHttpClient<IGdebaJwtTokenProvider, GdebaJwtTokenProvider>();
         services.AddTransient<GdebaAuthenticationHandler>();
+        services.AddTransient<GdebaConexionHandler>();
+        services.AddHttpClient(ConfirmacionDesconexionGdeba.NombreCliente).AddHttpMessageHandler<GdebaAuthenticationHandler>();
         GdebaDependencyInjection.ValidateEnvironment(options);
 
         switch (options.GatewayMode.Trim())
@@ -32,9 +35,10 @@ public static class GdebaDependencyInjection
                 break;
 
             case GdebaGatewayModes.Soap:
-                services.AddHttpClient<IGdebaExpedienteGateway, SoapGdebaExpedienteGateway>().AddHttpMessageHandler<GdebaAuthenticationHandler>();
-                services.AddHttpClient<IGdebaDocumentoGateway, SoapGdebaDocumentoGateway>().AddHttpMessageHandler<GdebaAuthenticationHandler>();
-                services.AddHttpClient<IGdebaTipoDocumentoGateway, SoapGdebaTipoDocumentoGateway>().AddHttpMessageHandler<GdebaAuthenticationHandler>();
+                // El paso de conexion va primero: cada intento suyo pasa por la autenticacion.
+                services.AddHttpClient<IGdebaExpedienteGateway, SoapGdebaExpedienteGateway>().AddHttpMessageHandler<GdebaConexionHandler>().AddHttpMessageHandler<GdebaAuthenticationHandler>();
+                services.AddHttpClient<IGdebaDocumentoGateway, SoapGdebaDocumentoGateway>().AddHttpMessageHandler<GdebaConexionHandler>().AddHttpMessageHandler<GdebaAuthenticationHandler>();
+                services.AddHttpClient<IGdebaTipoDocumentoGateway, SoapGdebaTipoDocumentoGateway>().AddHttpMessageHandler<GdebaConexionHandler>().AddHttpMessageHandler<GdebaAuthenticationHandler>();
                 break;
 
             case GdebaGatewayModes.Rest:

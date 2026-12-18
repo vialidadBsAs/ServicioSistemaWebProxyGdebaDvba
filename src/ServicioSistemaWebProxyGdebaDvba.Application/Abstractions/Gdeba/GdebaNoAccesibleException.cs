@@ -41,16 +41,18 @@ public sealed class GdebaNoAccesibleException : Exception
     }
 
     /// <summary>
-    /// Paso en el que se corto el acceso: el servicio de tokens de IOP cuando asi lo informo el proveedor de tokens; en cualquier otro
-    /// caso (rechazo del gateway o falta de respuesta al pedido), el servicio GDEBA.
+    /// Paso en el que se corto el acceso: el que informo quien detecto la falla; si no, sin conexion con IOP cuando no hubo
+    /// respuesta, e IOP no autoriza cuando el gateway rechazo el pedido (HTTP 401/403).
     /// </summary>
     public static OrigenGdebaNoAccesible DeterminarOrigen(Exception exception)
     {
         return exception switch
         {
             GdebaNoAccesibleException noAccesible => noAccesible.Origen,
+            HttpRequestException => OrigenGdebaNoAccesible.ConexionIop,
+            GdebaOperationException { StatusCode: 401 or 403 } => OrigenGdebaNoAccesible.CredencialesIop,
             { InnerException: Exception causa } => GdebaNoAccesibleException.DeterminarOrigen(causa),
-            _ => OrigenGdebaNoAccesible.ServicioGdeba
+            _ => OrigenGdebaNoAccesible.ConexionIop
         };
     }
 

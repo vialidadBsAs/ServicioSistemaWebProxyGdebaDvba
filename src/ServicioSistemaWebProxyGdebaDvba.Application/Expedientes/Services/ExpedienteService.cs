@@ -139,12 +139,10 @@ public sealed class ExpedienteService : IExpedienteService
                         numeroGdebaCompleto,
                         ExpedienteService.CrearContextoInvocacion(request.ForceRefresh, request.Origen),
                         cancellationToken);
-                    _sensorConexion.RegistrarExito();
                 }
                 catch (GdebaOperationException ex) when (!GdebaNoAccesibleException.EsNoAccesible(ex))
                 {
-                    // GDEBA rechazo el detalle (p. ej. "no existe en EE"): respondio, o sea el enlace esta vivo. Se marcan los controles con el error para que el worker no reintente indefinidamente.
-                    _sensorConexion.RegistrarExito();
+                    // GDEBA rechazo el detalle (p. ej. "no existe en EE"): respondio, es una falla de este pedido. Se marcan los controles con el error para que el worker no reintente indefinidamente.
                     if (expediente is not null)
                     {
                         this.MarcarDetalleConsultadoConError(expediente, resolvedAt, resolvedAt, ex.Message);
@@ -162,7 +160,7 @@ public sealed class ExpedienteService : IExpedienteService
                 }
                 catch (Exception ex) when (ExpedienteService.EsFalloDeConexion(ex))
                 {
-                    // Enlace caido / sin internet: GDEBA no respondio. Se marca el circuito y, si hay copia local, se responde como respaldo; sin copia no hay nada que mostrar.
+                    // Este pedido no llego a GDEBA. Si hay copia local se responde con ella como respaldo; sin copia no hay nada que mostrar. La marca de "sin conexion" la decide el paso de conexion, no este servicio.
                     await this.RegistrarFalloGdebaAsync(operacionSolicitada, OperacionDetalle, numeroGdebaCompleto.Valor, ex.Message, resolvedAt, cancellationToken);
                     if (!ExpedienteService.UsaRespaldoLocal(request.Origen))
                     {
@@ -170,7 +168,6 @@ public sealed class ExpedienteService : IExpedienteService
                         throw;
                     }
 
-                    _sensorConexion.RegistrarFalloConexion(GdebaNoAccesibleException.DeterminarOrigen(ex));
                     if (expediente is null)
                     {
                         throw new GdebaOperationException(OperacionDetalle, "No hay conexion con GDEBA y no existe una copia local del expediente.", innerException: ex);
@@ -306,12 +303,10 @@ public sealed class ExpedienteService : IExpedienteService
                         numeroGdebaCompleto,
                         ExpedienteService.CrearContextoInvocacion(request.ForceRefresh, request.Origen),
                         cancellationToken);
-                    _sensorConexion.RegistrarExito();
                 }
                 catch (GdebaOperationException ex) when (!GdebaNoAccesibleException.EsNoAccesible(ex))
                 {
-                    // GDEBA rechazo la operacion de pases (p. ej. historiales grandes): respondio, el enlace esta vivo. El control queda con error para que el worker no reintente indefinidamente.
-                    _sensorConexion.RegistrarExito();
+                    // GDEBA rechazo la operacion de pases (p. ej. historiales grandes): respondio, es una falla de este pedido. El control queda con error para que el worker no reintente indefinidamente.
                     if (expediente is not null)
                     {
                         this.MarcarHistorialConsultadoConError(expediente, resolvedAt, resolvedAt, ex.Message);
@@ -328,7 +323,7 @@ public sealed class ExpedienteService : IExpedienteService
                 }
                 catch (Exception ex) when (ExpedienteService.EsFalloDeConexion(ex))
                 {
-                    // Enlace caido / sin internet: se marca el circuito y, si hay copia local, se responde con los movimientos locales; sin copia no hay nada que mostrar.
+                    // Este pedido no llego a GDEBA. Si hay copia local se responde con los movimientos locales; sin copia no hay nada que mostrar. La marca de "sin conexion" la decide el paso de conexion, no este servicio.
                     await this.RegistrarFalloGdebaAsync(operacionSolicitada, OperacionHistorial, numeroGdebaCompleto.Valor, ex.Message, resolvedAt, cancellationToken);
                     if (!ExpedienteService.UsaRespaldoLocal(request.Origen))
                     {
@@ -336,7 +331,6 @@ public sealed class ExpedienteService : IExpedienteService
                         throw;
                     }
 
-                    _sensorConexion.RegistrarFalloConexion(GdebaNoAccesibleException.DeterminarOrigen(ex));
                     if (expediente is null)
                     {
                         throw new GdebaOperationException(OperacionHistorial, "No hay conexion con GDEBA y no existe una copia local del expediente.", innerException: ex);
