@@ -28,16 +28,17 @@ public sealed class DetectorCoincidenciasAlertaDocumental : IDetectorCoincidenci
     {
         ArgumentNullException.ThrowIfNull(expediente);
 
-        // Candidatos: vinculos que nacen en esta consolidacion y vinculos cuyo documento o vinculacion recien ahora tienen fecha. El detalle
-        // de GDEBA crea el vinculo con el documento solo por numero; el historial de pases, una consulta despues, trae la fecha de creacion
-        // del documento, la de vinculacion y el generador. La alerta decide por la fecha de creacion (la firma): una resolucion vieja que
-        // alguien vincula hoy no es una resolucion nueva. Sin fecha de creacion no se decide, y el vinculo se evalua cuando aparece.
+        // Candidatos: solo los documentos nuevos para el proxy, es decir aquellos cuya fecha de creacion (la firma) se conoce en esta
+        // consolidacion. Un documento avisa una sola vez, la primera vez que el proxy lo ve con su fecha, este en el expediente que este.
+        // Un documento que el proxy ya conocia y hoy aparece vinculado a otro expediente NO es novedad: antes se evaluaba todo vinculo
+        // nuevo, y una resolucion de hace un mes volvia a avisar el dia que se vinculaba a otro expediente si no habia aviso previo (alerta
+        // pausada o creada despues). El detalle de GDEBA crea el documento solo por numero; el historial de pases, una consulta despues,
+        // trae la fecha de creacion, y recien ahi se puede decidir.
         ExpedienteDocumento[] candidatos = expediente.Documentos
-            .Where(x => x.TrackingState == TrackingState.Added || x.FechaVinculacionRecienConocida || x.Documento.FechaCreacionRecienConocida)
-            .Where(x => x.Documento.FechaCreacion is not null)
+            .Where(x => x.Documento.FechaCreacionRecienConocida && x.Documento.FechaCreacion is not null)
             .ToArray();
         _logger.LogDebug(
-            "Alertas documentales: {Expediente} consolido {Vinculos} vinculos ({Nuevos} nuevos, {SinFecha} sin fecha de creacion); {Candidatos} candidatos a evaluar.",
+            "Alertas documentales: {Expediente} consolido {Vinculos} vinculos ({Nuevos} nuevos, {SinFecha} sin fecha de creacion); {Candidatos} documentos nuevos a evaluar.",
             expediente.GdebaNumeroCompleto, expediente.Documentos.Count, expediente.Documentos.Count(x => x.TrackingState == TrackingState.Added),
             expediente.Documentos.Count(x => x.Documento.FechaCreacion is null), candidatos.Length);
         if (candidatos.Length == 0)
@@ -70,8 +71,8 @@ public sealed class DetectorCoincidenciasAlertaDocumental : IDetectorCoincidenci
         }
 
         // La coincidencia es por documento, no por vinculo: una resolucion vinculada a tres expedientes es una sola alerta, la del
-        // expediente donde se detecto primero (la pantalla muestra los otros expedientes donde esta vinculada). Ademas un vinculo puede
-        // volver a evaluarse (coincidio por la fecha de creacion y luego recibio fecha de vinculacion); lo ya registrado no se repite.
+        // expediente donde se detecto primero (la pantalla muestra los otros expedientes donde esta vinculada). Lo ya registrado no se
+        // repite: dos expedientes de una misma corrida pueden traer el mismo documento nuevo.
         Guid[] alertaIds = alertas.Select(x => x.Id).ToArray();
         Guid[] documentoIds = candidatos.Select(x => x.DocumentoId).Distinct().ToArray();
         HashSet<(Guid AlertaId, Guid DocumentoId)> existentes = (await _coincidenciaRepository.Queryable()

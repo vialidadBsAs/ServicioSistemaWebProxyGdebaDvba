@@ -94,7 +94,7 @@ public sealed class AlertaDocumentalService : IAlertaDocumentalService
             request.TipoDocumentoCodigo, request.TipoEspecificoCodigo, trata?.Id, request.UsuarioGenerador, request.Nombre, DateTimeOffset.Now);
         if (!request.Activa)
         {
-            alerta.CambiarActiva(false);
+            alerta.Pausar();
         }
 
         await this.ConfirmarPerfilAsync(perfil, cancellationToken);
@@ -109,7 +109,7 @@ public sealed class AlertaDocumentalService : IAlertaDocumentalService
         PerfilUsuario perfil = await this.CargarPerfilConAlertasAsync(usuarioInstitucional, cancellationToken)
             ?? throw new KeyNotFoundException("No existe la alerta que se intenta modificar.");
         AlertaDocumental alerta = perfil.ActualizarAlertaDocumental(
-            alertaId, request.TipoDocumentoCodigo, request.TipoEspecificoCodigo, trata?.Id, request.UsuarioGenerador, request.Nombre, request.Activa)
+            alertaId, request.TipoDocumentoCodigo, request.TipoEspecificoCodigo, trata?.Id, request.UsuarioGenerador, request.Nombre, request.Activa, DateTimeOffset.Now)
             ?? throw new KeyNotFoundException("No existe la alerta que se intenta modificar.");
 
         await this.ConfirmarPerfilAsync(perfil, cancellationToken);
@@ -639,6 +639,7 @@ public sealed class AlertaDocumentalService : IAlertaDocumentalService
             alerta.UsuarioGenerador,
             alerta.Activa,
             alerta.FechaCreacion,
+            alerta.FechaActivacion,
             pendientes);
     }
 
