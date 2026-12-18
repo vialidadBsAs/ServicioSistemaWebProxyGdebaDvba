@@ -19,6 +19,7 @@ public sealed record AlertaDocumentalDto(
     string? UsuarioGenerador,
     bool Activa,
     DateTimeOffset FechaCreacion,
+    DateTimeOffset FechaActivacion,
     int Pendientes);
 
 public sealed record CoincidenciaAlertaDocumentalDto(

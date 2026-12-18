@@ -18,24 +18,38 @@ public sealed partial class AlertaDocumental
         MarcarComoModificada();
     }
 
-    public void CambiarActiva(bool activa)
+    // Reactivar una alerta pausada mueve su corte al dia de la reactivacion: lo que se firmo mientras estuvo pausada no es novedad.
+    // Activar una alerta que ya estaba activa no cambia nada, asi editar sus criterios no le corre el corte.
+    public void Activar(DateTimeOffset fecha)
     {
-        if (Activa == activa)
+        if (Activa)
         {
             return;
         }
 
-        Activa = activa;
-        MarcarComoModificada();
+        Activa = true;
+        FechaActivacion = fecha;
+        this.MarcarComoModificada();
+    }
+
+    public void Pausar()
+    {
+        if (!Activa)
+        {
+            return;
+        }
+
+        Activa = false;
+        this.MarcarComoModificada();
     }
 
     // Decide si un documento recien detectado es una coincidencia. La fecha que manda es la de creacion del documento en GDEBA (la firma):
     // una resolucion vieja que alguien vincula hoy no es una resolucion nueva. Sin fecha de creacion no se puede decidir y no se alerta.
-    // El corte es el dia de creacion de la alerta completo: quien la define a la tarde tambien quiere la resolucion firmada esa manana.
+    // El corte es el dia de la ultima activacion completo: quien la activa a la tarde tambien quiere la resolucion firmada esa manana.
     public bool Coincide(string tipoDocumentoCodigo, string? tipoEspecificoCodigo, Guid? trataIdExpediente, string? usuarioGenerador, DateTimeOffset? fechaDocumento)
     {
-        DateTimeOffset inicioDelDiaDeCreacion = new(FechaCreacion.Date, FechaCreacion.Offset);
-        if (!Activa || fechaDocumento is null || fechaDocumento < inicioDelDiaDeCreacion)
+        DateTimeOffset inicioDelDiaDeActivacion = new(FechaActivacion.Date, FechaActivacion.Offset);
+        if (!Activa || fechaDocumento is null || fechaDocumento < inicioDelDiaDeActivacion)
         {
             return false;
         }

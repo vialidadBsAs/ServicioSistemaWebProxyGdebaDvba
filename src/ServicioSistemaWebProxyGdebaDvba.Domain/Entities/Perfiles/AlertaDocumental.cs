@@ -20,6 +20,7 @@ public sealed partial class AlertaDocumental : DomainEntity
             ? throw new ArgumentException("El perfil es requerido.", nameof(perfilUsuarioId))
             : perfilUsuarioId;
         FechaCreacion = fechaCreacion;
+        FechaActivacion = fechaCreacion;
         Activa = true;
         this.ActualizarCriterios(tipoDocumentoCodigo, tipoEspecificoCodigo, trataId, usuarioGenerador, nombre);
     }
@@ -46,8 +47,11 @@ public sealed partial class AlertaDocumental : DomainEntity
 
     public bool Activa { get; private set; }
 
-    // Una alerta coincide solo con documentos posteriores a su creacion: enterarse de lo que ocurre, no auditar el pasado.
     public DateTimeOffset FechaCreacion { get; private set; }
+
+    // Desde cuando avisa: la alerta coincide solo con documentos firmados desde el dia en que se activo por ultima vez (al crearla, el dia
+    // de creacion). Enterarse de lo que ocurre, no auditar el pasado: lo firmado mientras estuvo pausada no se avisa al reactivarla.
+    public DateTimeOffset FechaActivacion { get; private set; }
 
     public IReadOnlyCollection<CoincidenciaAlertaDocumental> Coincidencias => _coincidencias;
 

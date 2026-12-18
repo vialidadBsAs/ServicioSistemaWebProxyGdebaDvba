@@ -48,13 +48,21 @@ public sealed partial class PerfilUsuario
     }
 
     public AlertaDocumental? ActualizarAlertaDocumental(
-        Guid alertaId, string tipoDocumentoCodigo, string? tipoEspecificoCodigo, Guid? trataId, string? usuarioGenerador, string? nombre, bool activa)
+        Guid alertaId, string tipoDocumentoCodigo, string? tipoEspecificoCodigo, Guid? trataId, string? usuarioGenerador, string? nombre, bool activa, DateTimeOffset fecha)
     {
         AlertaDocumental? alerta = _alertasDocumentales.FirstOrDefault(x => x.Id == alertaId);
         if (alerta is null) return null;
 
         alerta.ActualizarCriterios(tipoDocumentoCodigo, tipoEspecificoCodigo, trataId, usuarioGenerador, nombre);
-        alerta.CambiarActiva(activa);
+        if (activa)
+        {
+            alerta.Activar(fecha);
+        }
+        else
+        {
+            alerta.Pausar();
+        }
+
         return alerta;
     }
 
