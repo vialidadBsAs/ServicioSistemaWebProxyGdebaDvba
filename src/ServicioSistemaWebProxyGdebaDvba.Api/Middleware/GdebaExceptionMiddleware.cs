@@ -1,11 +1,14 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 using ServicioSistemaWebProxyGdebaDvba.Application.Abstractions.Gdeba;
+using ServicioSistemaWebProxyGdebaDvba.Application.Transversales.Seguridad.Contracts;
 
 namespace ServicioSistemaWebProxyGdebaDvba.Api.Middleware;
 
 public sealed class GdebaExceptionMiddleware
 {
+    public const string CodigoUsuarioGdebaRechazado = "PERFIL_USUARIO_GDEBA_RECHAZADO";
+
     private readonly RequestDelegate _next;
     private readonly ILogger<GdebaExceptionMiddleware> _logger;
 
@@ -44,6 +47,22 @@ public sealed class GdebaExceptionMiddleware
 
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             await context.Response.WriteAsJsonAsync(problem, cancellationToken: context.RequestAborted);
+        }
+        catch (GdebaOperationException ex) when (GdebaExceptionMiddleware.EsRechazoDelUsuarioGdebaDelPerfil(context, ex))
+        {
+            // GDEBA rechazo al usuario GDEBA que la persona cargo en su perfil. No es una falla de GDEBA ni del proxy: se resuelve en
+            // Mi perfil, igual que la falta de usuario GDEBA, y por eso responde con la misma forma que esa compuerta. Si el usuario
+            // rechazado no es el del perfil (el generico de un proceso), sigue como cualquier error de GDEBA.
+            _logger.LogWarning("GDEBA rechazo al usuario GDEBA del perfil ({UsuarioGdeba}) en la operacion {Operacion}.", ex.UsuarioConsultaRechazado, ex.Operation);
+
+            context.Response.StatusCode = StatusCodes.Status409Conflict;
+            await context.Response.WriteAsJsonAsync(
+                new
+                {
+                    codigo = GdebaExceptionMiddleware.CodigoUsuarioGdebaRechazado,
+                    mensaje = $"GDEBA rechazó la consulta con el usuario GDEBA cargado en tu perfil ({ex.UsuarioConsultaRechazado}). Revisá que esté bien escrito en Mi perfil; si es correcto, puede que ese usuario no tenga acceso a este documento."
+                },
+                cancellationToken: context.RequestAborted);
         }
         catch (GdebaOperationException ex)
         {
@@ -114,5 +133,16 @@ public sealed class GdebaExceptionMiddleware
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             await context.Response.WriteAsJsonAsync(problem, cancellationToken: context.RequestAborted);
         }
+    }
+
+    private static bool EsRechazoDelUsuarioGdebaDelPerfil(HttpContext context, GdebaOperationException ex)
+    {
+        if (ex.UsuarioConsultaRechazado is null)
+        {
+            return false;
+        }
+
+        IUsuarioActualAccessor? usuarioActual = context.RequestServices.GetService<IUsuarioActualAccessor>();
+        return string.Equals(usuarioActual?.UsuarioGdeba, ex.UsuarioConsultaRechazado, StringComparison.OrdinalIgnoreCase);
     }
 }

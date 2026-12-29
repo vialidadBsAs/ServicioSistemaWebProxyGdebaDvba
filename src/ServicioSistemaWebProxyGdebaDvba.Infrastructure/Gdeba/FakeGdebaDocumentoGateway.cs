@@ -6,6 +6,11 @@ namespace ServicioSistemaWebProxyGdebaDvba.Infrastructure.Gdeba;
 
 public sealed class FakeGdebaDocumentoGateway : IGdebaDocumentoGateway
 {
+    public Task<bool> UsuarioDeConsultaEsAceptadoAsync(string usuarioConsulta, ContextoInvocacionGdeba contextoInvocacion, CancellationToken cancellationToken)
+    {
+        return Task.FromResult(true);
+    }
+
     public Task<GdebaDocumentoDetalleDto?> BuscarDetallePorNumeroAsync(string numeroDocumento, ContextoInvocacionGdeba contextoInvocacion, CancellationToken cancellationToken)
     {
         var detalle = new GdebaDocumentoDetalleDto(

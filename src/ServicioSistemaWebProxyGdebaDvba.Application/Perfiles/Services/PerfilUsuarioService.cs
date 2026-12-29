@@ -1,8 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
+using ServicioSistemaWebProxyGdebaDvba.Application.Abstractions.Gdeba;
 using ServicioSistemaWebProxyGdebaDvba.Application.Perfiles.Contracts;
 using ServicioSistemaWebProxyGdebaDvba.Application.Perfiles.Models;
+using ServicioSistemaWebProxyGdebaDvba.Application.Transversales.ControlCuotas.Models;
 using ServicioSistemaWebProxyGdebaDvba.Domain.Entities;
+using ServicioSistemaWebProxyGdebaDvba.Domain.Enums;
 using ServicioSistemaWebProxyGdebaDvba.Domain.ValueObjects;
 using TrackableEntities.Common.Core;
 using URF.Core.Abstractions;
@@ -17,19 +20,22 @@ public sealed class PerfilUsuarioService : IPerfilUsuarioService
     private readonly IRepository<Expediente> _expedienteRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IHostEnvironment _hostEnvironment;
+    private readonly IGdebaDocumentoGateway _gdebaDocumentoGateway;
 
     public PerfilUsuarioService(
         ITrackableRepository<PerfilUsuario> perfilRepository,
         IRepository<SeguimientoExpediente> seguimientoRepository,
         IRepository<Expediente> expedienteRepository,
         IUnitOfWork unitOfWork,
-        IHostEnvironment hostEnvironment)
+        IHostEnvironment hostEnvironment,
+        IGdebaDocumentoGateway gdebaDocumentoGateway)
     {
         _perfilRepository = perfilRepository;
         _seguimientoRepository = seguimientoRepository;
         _expedienteRepository = expedienteRepository;
         _unitOfWork = unitOfWork;
         _hostEnvironment = hostEnvironment;
+        _gdebaDocumentoGateway = gdebaDocumentoGateway;
     }
 
     public async Task<PerfilUsuarioDto> ObtenerAsync(string usuarioInstitucional, CancellationToken cancellationToken)
@@ -60,6 +66,11 @@ public sealed class PerfilUsuarioService : IPerfilUsuarioService
             {
                 throw new InvalidOperationException($"El usuario GDEBA '{usuarioGdebaNormalizado}' ya está asignado a otro perfil.");
             }
+        }
+
+        if (usuarioGdebaNormalizado is not null)
+        {
+            await this.VerificarUsuarioEnGdebaAsync(usuarioGdebaNormalizado, cancellationToken);
         }
 
         PerfilUsuario perfil = await this.CargarOCrearPerfilAsync(usuario, cancellationToken);
@@ -203,7 +214,28 @@ public sealed class PerfilUsuarioService : IPerfilUsuarioService
         return resultado;
     }
 
-    private async Task<Guid> ResolverExpedienteIdAsync(string numeroGdebaCompleto, CancellationToken cancellationToken)
+    // El usuario GDEBA se guarda solo si GDEBA lo acepta: la compuerta exige tenerlo cargado, y sin esta comprobacion se pasaria
+    // escribiendo cualquier texto. Si GDEBA no llega a contestar no se sabe nada del usuario, y tampoco se guarda.
+    private async Task VerificarUsuarioEnGdebaAsync(string usuarioGdeba, CancellationToken cancellationToken)
+    {
+        bool aceptadoPorGdeba;
+        try
+        {
+            aceptadoPorGdeba = await _gdebaDocumentoGateway.UsuarioDeConsultaEsAceptadoAsync(usuarioGdeba, ContextoInvocacionGdeba.Crear(OrigenInvocacionGdeba.Interactiva), cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && (ex is GdebaOperationException || GdebaNoAccesibleException.EsNoAccesible(ex)))
+        {
+            throw new InvalidOperationException("No se pudo verificar el usuario con GDEBA, así que no se guardó. Probá más tarde.", ex);
+        }
+
+        if (!aceptadoPorGdeba)
+        {
+            throw new InvalidOperationException($"GDEBA no reconoce el usuario '{usuarioGdeba}'. Revisá cómo está escrito.");
+        }
+    }
+
+    private async Task<Guid> ResolverExpedienteIdAsync(
+string numeroGdebaCompleto, CancellationToken cancellationToken)
     {
         return await this.BuscarExpedienteIdAsync(numeroGdebaCompleto, cancellationToken)
             ?? throw new KeyNotFoundException("No existe el expediente que se intenta seguir.");
