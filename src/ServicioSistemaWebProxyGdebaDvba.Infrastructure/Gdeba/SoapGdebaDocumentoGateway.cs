@@ -61,6 +61,7 @@ public sealed class SoapGdebaDocumentoGateway : IGdebaDocumentoGateway
                 serviceContractOptions, operationName),
             operationName,
             envelope,
+            usuarioConsulta,
             contextoInvocacion,
             cancellationToken);
         var response = SoapGdebaDocumentoGateway.FindFirstElement(
@@ -106,6 +107,7 @@ public sealed class SoapGdebaDocumentoGateway : IGdebaDocumentoGateway
             SoapGdebaDocumentoGateway.ResolveSoapOperationContractOptions(serviceContractOptions, operationName),
             operationName,
             envelope,
+            usuarioConsulta,
             contextoInvocacion,
             cancellationToken);
         var contenidoBase64 = SoapGdebaDocumentoGateway.FindFirstElement(document, "response")?.Value?.Trim() ??
@@ -125,11 +127,40 @@ public sealed class SoapGdebaDocumentoGateway : IGdebaDocumentoGateway
         }
     }
 
+    public async Task<bool> UsuarioDeConsultaEsAceptadoAsync(string usuarioConsulta, ContextoInvocacionGdeba contextoInvocacion, CancellationToken cancellationToken)
+    {
+        GdebaSoapContractsOptions contractOptions = this.ResolveSoapContractOptions();
+        GdebaSoapServiceContractOptions serviceContractOptions = this.ResolveConsultaDocumentoServiceContractOptions(contractOptions);
+        SoapServiceOptions serviceOptions = this.ResolveConsultaDocumentoServiceOptions();
+        const string operationName = "buscarDetallePorNumero";
+
+        // GDEBA comprueba el usuario antes que cualquier otro dato del pedido (verificado el 29/12/2026): por eso el pedido va
+        // sin numero de documento. Con un usuario que acepta contesta que falta el numero; con uno que no, el rechazo de autenticacion.
+        string envelope = SoapGdebaDocumentoGateway.BuildEnvelope(contractOptions, serviceContractOptions, operationName, numeroDocumento: string.Empty, usuarioConsulta, assignee: false);
+        try
+        {
+            await this.SendSoapAsync(
+                serviceOptions, SoapGdebaDocumentoGateway.ResolveSoapOperationContractOptions(serviceContractOptions, operationName),
+                operationName, envelope, usuarioConsulta, contextoInvocacion, cancellationToken);
+            return true;
+        }
+        catch (GdebaOperationException ex) when (ex.UsuarioConsultaRechazado is not null)
+        {
+            return false;
+        }
+        catch (GdebaOperationException ex) when (ex.SoapFaultCode is not null && !GdebaNoAccesibleException.EsNoAccesible(ex))
+        {
+            // Cualquier otro error contestado por GDEBA (lo esperado: que falta el numero de documento) significa que el usuario paso.
+            return true;
+        }
+    }
+
     private async Task<XDocument> SendSoapAsync(
         SoapServiceOptions serviceOptions,
         GdebaSoapOperationContractOptions? operationContractOptions,
         string operationName,
         string envelope,
+        string usuarioConsulta,
         ContextoInvocacionGdeba contextoInvocacion,
         CancellationToken cancellationToken)
     {
@@ -182,6 +213,11 @@ public sealed class SoapGdebaDocumentoGateway : IGdebaDocumentoGateway
                 if (!response.IsSuccessStatusCode)
                 {
                     var fault = document is null ? null : SoapGdebaDocumentoGateway.FindSoapFault(document);
+                    if (fault is not null && SoapGdebaDocumentoGateway.EsRechazoDelUsuarioDeConsulta(fault))
+                    {
+                        throw this.CrearRechazoDelUsuarioDeConsulta(operationName, usuarioConsulta, fault, (int)response.StatusCode);
+                    }
+
                     throw new GdebaOperationException(
                         operationName,
                         fault?.Message ??
@@ -195,7 +231,7 @@ public sealed class SoapGdebaDocumentoGateway : IGdebaDocumentoGateway
                     throw new GdebaOperationException(operationName, "GDEBA devolvio una respuesta vacia.", (int)response.StatusCode);
                 }
 
-                SoapGdebaDocumentoGateway.ThrowIfSoapFault(document, operationName);
+                this.ThrowIfSoapFault(document, operationName, usuarioConsulta);
                 stopwatch.Stop();
                 await _registroInvocaciones.AgregarInvocacionAsync(
                     ServicioConsultaDocumento, operationName,
@@ -365,7 +401,7 @@ public sealed class SoapGdebaDocumentoGateway : IGdebaDocumentoGateway
             .ToArray();
     }
 
-    private static void ThrowIfSoapFault(XDocument document, string operationName)
+    private void ThrowIfSoapFault(XDocument document, string operationName, string usuarioConsulta)
     {
         var fault = SoapGdebaDocumentoGateway.FindSoapFault(document);
         if (fault is null)
@@ -373,7 +409,30 @@ public sealed class SoapGdebaDocumentoGateway : IGdebaDocumentoGateway
             return;
         }
 
+        if (SoapGdebaDocumentoGateway.EsRechazoDelUsuarioDeConsulta(fault))
+        {
+            throw this.CrearRechazoDelUsuarioDeConsulta(operationName, usuarioConsulta, fault, statusCode: null);
+        }
+
         throw new GdebaOperationException(operationName, fault.Message, soapFaultCode: fault.Code);
+    }
+
+    // GDEBA rechaza al usuario de consulta con un error de autenticacion que su propio servicio no logra leer (sus dos partes usan
+    // versiones distintas de la misma libreria) y lo que entrega es ese fallo de lectura, un texto que no menciona al usuario. El
+    // unico rastro del motivo real es el nombre del error original dentro de ese texto.
+    private static bool EsRechazoDelUsuarioDeConsulta(SoapFault fault)
+    {
+        return fault.Message.Contains("AuthenticationException", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // El texto completo de GDEBA queda en el log; hacia arriba sube el hecho: GDEBA rechazo la consulta por ese usuario.
+    private GdebaOperationException CrearRechazoDelUsuarioDeConsulta(string operationName, string usuarioConsulta, SoapFault fault, int? statusCode)
+    {
+        _logger.LogWarning("GDEBA rechazo al usuario de consulta {UsuarioConsulta} en la operacion {Operacion}. Respuesta de GDEBA: {Fault}", usuarioConsulta, operationName, fault.Message);
+
+        return new GdebaOperationException(
+            operationName, $"GDEBA rechazo la consulta hecha con el usuario GDEBA '{usuarioConsulta}' (error de autenticacion).",
+            statusCode, fault.Code, usuarioConsultaRechazado: usuarioConsulta);
     }
 
     private static SoapFault? FindSoapFault(XDocument document)
