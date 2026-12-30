@@ -11,5 +11,9 @@ public interface IEstadisticasReadStore
 
     Task<IReadOnlyCollection<ExpedienteCaratuladoDto>> ConsultarExpedientesCaratuladosAsync(EstadisticaExpedientesCaratuladosFiltro filtro, int maximo, CancellationToken cancellationToken);
 
+    Task<IReadOnlyCollection<EstadisticaExpedientesPorTrataDto>> ConsultarTotalesExpedientesModificadosPorTrataAsync(EstadisticaExpedientesModificadosFiltro filtro, CancellationToken cancellationToken);
+
+    Task<IReadOnlyCollection<ExpedienteModificadoDto>> ConsultarExpedientesModificadosAsync(EstadisticaExpedientesModificadosFiltro filtro, int maximo, CancellationToken cancellationToken);
+
     Task<UltimaDeteccionExpedientesResult?> ConsultarUltimaDeteccionAsync(CancellationToken cancellationToken);
 }

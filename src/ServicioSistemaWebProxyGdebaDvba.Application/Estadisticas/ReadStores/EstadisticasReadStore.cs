@@ -91,18 +91,7 @@ public sealed class EstadisticasReadStore : IEstadisticasReadStore
                     EstadisticasReadStore.CrearParametros(filtro),
                     cancellationToken);
 
-            return filas
-                .GroupBy(x => new { x.CodigoTrata, x.DescripcionTrata })
-                .OrderBy(x => x.Key.CodigoTrata)
-                .Select(grupoTrata => new EstadisticaExpedientesPorTrataDto(
-                    grupoTrata.Key.CodigoTrata,
-                    grupoTrata.Key.DescripcionTrata,
-                    grupoTrata.Sum(x => x.TotalExpedientes),
-                    grupoTrata
-                        .OrderBy(x => x.Estado ?? string.Empty)
-                        .Select(x => new EstadisticaExpedientesPorTrataEstadoDto(x.Estado, x.TotalExpedientes))
-                        .ToArray()))
-                .ToArray();
+            return EstadisticasReadStore.AgruparPorTrata(filas);
         }
         catch (OperationCanceledException)
         {
@@ -118,6 +107,57 @@ public sealed class EstadisticasReadStore : IEstadisticasReadStore
                 "No se pudieron consultar los totales de expedientes por trata.",
                 ex);
         }
+    }
+
+    public async Task<IReadOnlyCollection<EstadisticaExpedientesPorTrataDto>> ConsultarTotalesExpedientesModificadosPorTrataAsync(EstadisticaExpedientesModificadosFiltro filtro, CancellationToken cancellationToken)
+    {
+        // Misma forma que los totales por trata (trata, estado, cantidad), para que la pantalla use una sola grilla para caratulados y modificados.
+        List<EstadisticaExpedientesPorTrataReadModel> filas = await EstadisticasReadStore.FiltrarModificados(_expedienteRepository.Queryable(), filtro)
+            .Where(x => x.Trata != null)
+            .GroupBy(x => new { x.Trata!.CodigoTrata, x.Trata.DescripcionTrata, x.EstadoActual })
+            .Select(grupo => new EstadisticaExpedientesPorTrataReadModel { CodigoTrata = grupo.Key.CodigoTrata, DescripcionTrata = grupo.Key.DescripcionTrata, Estado = grupo.Key.EstadoActual, TotalExpedientes = grupo.Count() })
+            .ToListAsync(cancellationToken);
+
+        return EstadisticasReadStore.AgruparPorTrata(filas);
+    }
+
+    public async Task<IReadOnlyCollection<ExpedienteModificadoDto>> ConsultarExpedientesModificadosAsync(EstadisticaExpedientesModificadosFiltro filtro, int maximo, CancellationToken cancellationToken)
+    {
+        return await EstadisticasReadStore.FiltrarModificados(_expedienteRepository.Queryable(), filtro)
+            .OrderByDescending(x => x.FechaModificacionGdeba)
+            .Take(maximo)
+            .Select(x => new ExpedienteModificadoDto(x.Id, x.GdebaNumeroCompleto, x.FechaModificacionGdeba, x.FechaCaratulacion, x.EstadoActual, x.Motivo ?? x.DescripcionAdicional, x.SectorDestino))
+            .ToArrayAsync(cancellationToken);
+    }
+
+    // Modificado en el rango = la ultima modificacion informada por GDEBA cae dentro y el expediente no se caratulo dentro del rango: lo
+    // caratulado desde el inicio del rango es un "nuevo" del bloque de caratulados y no se repite aca. Sin fecha de caratulacion (todavia
+    // sin detallar) cuenta como modificado, porque tampoco puede figurar entre los caratulados. Sin fecha de modificacion nunca figura.
+    private static IQueryable<Expediente> FiltrarModificados(IQueryable<Expediente> expedientes, EstadisticaExpedientesModificadosFiltro filtro)
+    {
+        IQueryable<Expediente> modificados = expedientes.Where(x => x.FechaModificacionGdeba != null);
+        if (filtro.CodigoTrata is string codigoTrata) modificados = modificados.Where(x => x.Trata != null && x.Trata.CodigoTrata == codigoTrata);
+        if (filtro.FechaDesde is DateTimeOffset desde) modificados = modificados.Where(x => x.FechaModificacionGdeba >= desde && (x.FechaCaratulacion == null || x.FechaCaratulacion < desde));
+        if (filtro.FechaHastaExclusiva is DateTimeOffset hastaExclusiva) modificados = modificados.Where(x => x.FechaModificacionGdeba < hastaExclusiva);
+
+        return modificados;
+    }
+
+    // Una fila por trata con su total y, dentro, el desglose por estado. La misma trata puede venir en varias filas (una por estado).
+    private static IReadOnlyCollection<EstadisticaExpedientesPorTrataDto> AgruparPorTrata(IEnumerable<EstadisticaExpedientesPorTrataReadModel> filas)
+    {
+        return filas
+            .GroupBy(x => new { x.CodigoTrata, x.DescripcionTrata })
+            .OrderBy(x => x.Key.CodigoTrata)
+            .Select(grupoTrata => new EstadisticaExpedientesPorTrataDto(
+                grupoTrata.Key.CodigoTrata,
+                grupoTrata.Key.DescripcionTrata,
+                grupoTrata.Sum(x => x.TotalExpedientes),
+                grupoTrata
+                    .OrderBy(x => x.Estado ?? string.Empty)
+                    .Select(x => new EstadisticaExpedientesPorTrataEstadoDto(x.Estado, x.TotalExpedientes))
+                    .ToArray()))
+            .ToArray();
     }
 
     private static object[] CrearParametros(EstadisticaExpedientesPorTrataFiltro filtro)

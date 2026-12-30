@@ -57,6 +57,19 @@ public sealed record ExpedienteCaratuladoDto(
 // Es el rango por defecto del bloque "Expedientes nuevos": la corrida es nocturna, asi que lo del dia nunca esta y lo util es lo ultimo incorporado.
 public sealed record UltimaDeteccionExpedientesResult(DateTimeOffset FechaDeteccion, int ExpedientesNuevos, DateOnly? CaratulacionDesde, DateOnly? CaratulacionHasta);
 
+// Expedientes modificados en un rango: caratulados antes del rango cuya ultima modificacion informada por GDEBA (Expediente.FechaModificacionGdeba)
+// cae dentro. Los caratulados dentro del rango no cuentan aca: son los "nuevos" del bloque de caratulados, y asi cada expediente figura una sola vez.
+// Limites del dato (medidos el 30/12/2026): solo se conserva la ultima modificacion, asi que un expediente modificado varias veces cuenta en la ultima;
+// y GDEBA no informa esa fecha para una parte de los expedientes (cerca del 7 % de los recientes), que por eso nunca figuran como modificados.
+// Sin CodigoTrata se piden los totales de todas las tratas; con CodigoTrata, los expedientes concretos de esa trata.
+public sealed record EstadisticaExpedientesModificadosRequest(string? CodigoTrata = null, DateOnly? FechaDesde = null, DateOnly? FechaHasta = null);
+
+public sealed record EstadisticaExpedientesModificadosFiltro(string? CodigoTrata, DateTimeOffset? FechaDesde, DateTimeOffset? FechaHastaExclusiva);
+
+public sealed record EstadisticaExpedientesModificadosResult(DateTimeOffset ResolvedAt, string CodigoTrata, bool Limitado, IReadOnlyCollection<ExpedienteModificadoDto> Expedientes);
+
+public sealed record ExpedienteModificadoDto(Guid Id, string NumeroGdebaCompleto, DateTimeOffset? FechaModificacion, DateTimeOffset? FechaCaratulacion, string? EstadoActual, string? Caratula, string? SectorDestino);
+
 public sealed class EstadisticaExpedientesPorTrataReadModel
 {
     public string CodigoTrata { get; set; } = string.Empty;

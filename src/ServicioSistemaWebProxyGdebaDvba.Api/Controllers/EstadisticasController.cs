@@ -52,4 +52,20 @@ public sealed class EstadisticasController : ControllerBase
 
         return this.Ok(await _estadisticasService.ObtenerExpedientesCaratuladosAsync(new EstadisticaExpedientesCaratuladosRequest(codigoTrata, fechaDesde, fechaHasta), cancellationToken));
     }
+
+    // Totales por trata de los expedientes modificados en el rango (ultima modificacion informada por GDEBA), sin los caratulados en ese mismo rango.
+    [HttpGet("expedientes-modificados-por-trata")]
+    public async Task<ActionResult<EstadisticaExpedientesPorTrataResult>> ObtenerTotalesExpedientesModificadosPorTrata([FromQuery] DateOnly? fechaDesde, [FromQuery] DateOnly? fechaHasta, CancellationToken cancellationToken)
+    {
+        return this.Ok(await _estadisticasService.ObtenerTotalesExpedientesModificadosPorTrataAsync(new EstadisticaExpedientesModificadosRequest(CodigoTrata: null, fechaDesde, fechaHasta), cancellationToken));
+    }
+
+    // Detalle de una trata de los modificados: se pide al desplegar la fila, igual que el de caratulados.
+    [HttpGet("expedientes-modificados")]
+    public async Task<ActionResult<EstadisticaExpedientesModificadosResult>> ObtenerExpedientesModificados([FromQuery] string? codigoTrata, [FromQuery] DateOnly? fechaDesde, [FromQuery] DateOnly? fechaHasta, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(codigoTrata)) return this.BadRequest("Debe indicar el codigo de trata.");
+
+        return this.Ok(await _estadisticasService.ObtenerExpedientesModificadosAsync(new EstadisticaExpedientesModificadosRequest(codigoTrata, fechaDesde, fechaHasta), cancellationToken));
+    }
 }
