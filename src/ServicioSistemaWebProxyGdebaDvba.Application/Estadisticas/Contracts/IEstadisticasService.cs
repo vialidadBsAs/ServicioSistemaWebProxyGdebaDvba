@@ -10,5 +10,9 @@ public interface IEstadisticasService
 
     Task<EstadisticaExpedientesCaratuladosResult> ObtenerExpedientesCaratuladosAsync(EstadisticaExpedientesCaratuladosRequest request, CancellationToken cancellationToken);
 
+    Task<EstadisticaExpedientesPorTrataResult> ObtenerTotalesExpedientesModificadosPorTrataAsync(EstadisticaExpedientesModificadosRequest request, CancellationToken cancellationToken);
+
+    Task<EstadisticaExpedientesModificadosResult> ObtenerExpedientesModificadosAsync(EstadisticaExpedientesModificadosRequest request, CancellationToken cancellationToken);
+
     Task<UltimaDeteccionExpedientesResult?> ObtenerUltimaDeteccionAsync(CancellationToken cancellationToken);
 }

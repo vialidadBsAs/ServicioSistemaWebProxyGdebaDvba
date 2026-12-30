@@ -1309,6 +1309,45 @@ del dominio. Su resultado se mapea con un read model keyless configurado con
 `HasNoKey()` y `ToView(null)`, para que URF pueda ejecutar la lectura mediante
 `SelectSqlAsync` sin materializar expedientes.
 
+#### Expedientes modificados en un rango
+
+El bloque por fecha de la pantalla de estadisticas muestra, ademas de los
+caratulados, los expedientes modificados en el mismo rango:
+
+```http
+GET /api/gdeba/estadisticas/expedientes-modificados-por-trata?fechaDesde=YYYY-MM-DD&fechaHasta=YYYY-MM-DD
+GET /api/gdeba/estadisticas/expedientes-modificados?codigoTrata=...&fechaDesde=YYYY-MM-DD&fechaHasta=YYYY-MM-DD
+```
+
+El primero devuelve los totales por trata con la misma forma que
+`expedientes-por-trata`; el segundo, los expedientes de una trata (tope 2000,
+del modificado mas reciente al mas antiguo), y se pide al desplegar la fila.
+
+Un expediente cuenta como modificado en el rango cuando su
+`FechaModificacionGdeba` (la ultima modificacion que GDEBA informa en la
+busqueda por trata y estado del descubrimiento) cae dentro y no fue caratulado
+dentro del rango. Lo caratulado en el rango es un expediente nuevo y figura
+solo entre los caratulados, asi cada expediente aparece una sola vez. Es una
+lectura local por LINQ sobre `Expedientes`; no usa la funcion SQL ni agrega
+migracion.
+
+Limites del dato, medidos el 30/12/2026. Son conocimiento interno: por
+decision del 30/12/2026 la pantalla no los menciona al usuario mientras se
+analiza como cubrirlos.
+
+- Se conserva solo la ultima modificacion: un expediente modificado varias
+  veces cuenta en el dia de la ultima. Para la ultima corrida es exacto; en
+  rangos anteriores cuenta de menos.
+- GDEBA omite `fechaModificacion` en parte de los `datosTarea` (cerca del 10 %
+  de una respuesta real de 12.279 expedientes; 6 a 7 % de los expedientes de
+  2023 en adelante). No depende de la trata, del estado ni del sistema de
+  origen, y parte de esos expedientes tiene pases posteriores a su creacion.
+  Esos expedientes nunca figuran como modificados, y por la misma razon el
+  refresco por evidencia del detallado no los vuelve a leer: queda pendiente
+  definir otra forma de detectar sus cambios.
+- Un expediente sin fecha de caratulacion (todavia sin detallar) cuenta como
+  modificado, porque no puede figurar entre los caratulados.
+
 La construccion de parametros se realiza desde Application con valores
 posiblemente nulos. No se concatena SQL con valores de entrada del usuario. Si un
 filtro no viene informado, se envia `DBNull.Value` para que la funcion aplique

@@ -43,6 +43,26 @@ public sealed class EstadisticasService : IEstadisticasService
         return new EstadisticaExpedientesCaratuladosResult(DateTimeOffset.Now, codigoTrata, limitado, limitado ? expedientes.Take(EstadisticasService.MaximoExpedientesCaratulados).ToArray() : expedientes);
     }
 
+    public async Task<EstadisticaExpedientesPorTrataResult> ObtenerTotalesExpedientesModificadosPorTrataAsync(EstadisticaExpedientesModificadosRequest request, CancellationToken cancellationToken)
+    {
+        EstadisticaExpedientesModificadosFiltro filtro = new(CodigoTrata: null, this.CrearInicioDia(request.FechaDesde), this.CrearInicioDia(request.FechaHasta?.AddDays(1)));
+        IReadOnlyCollection<EstadisticaExpedientesPorTrataDto> tratas = await _estadisticasReadStore.ConsultarTotalesExpedientesModificadosPorTrataAsync(filtro, cancellationToken);
+        EstadisticaExpedientesPorTrataFiltrosAplicadosDto filtrosAplicados = new(CodigoTrata: null, request.FechaDesde, request.FechaHasta, Estado: null);
+
+        return new EstadisticaExpedientesPorTrataResult(DateTimeOffset.Now, filtrosAplicados, tratas.Sum(x => x.TotalExpedientes), tratas);
+    }
+
+    public async Task<EstadisticaExpedientesModificadosResult> ObtenerExpedientesModificadosAsync(EstadisticaExpedientesModificadosRequest request, CancellationToken cancellationToken)
+    {
+        string codigoTrata = EstadisticasService.Normalizar(request.CodigoTrata) ?? throw new ArgumentException("Debe indicar el codigo de trata.", nameof(request));
+        EstadisticaExpedientesModificadosFiltro filtro = new(codigoTrata, this.CrearInicioDia(request.FechaDesde), this.CrearInicioDia(request.FechaHasta?.AddDays(1)));
+        // Mismo tope que el detalle de caratulados.
+        IReadOnlyCollection<ExpedienteModificadoDto> expedientes = await _estadisticasReadStore.ConsultarExpedientesModificadosAsync(filtro, EstadisticasService.MaximoExpedientesCaratulados + 1, cancellationToken);
+        bool limitado = expedientes.Count > EstadisticasService.MaximoExpedientesCaratulados;
+
+        return new EstadisticaExpedientesModificadosResult(DateTimeOffset.Now, codigoTrata, limitado, limitado ? expedientes.Take(EstadisticasService.MaximoExpedientesCaratulados).ToArray() : expedientes);
+    }
+
     public Task<UltimaDeteccionExpedientesResult?> ObtenerUltimaDeteccionAsync(CancellationToken cancellationToken)
     {
         return _estadisticasReadStore.ConsultarUltimaDeteccionAsync(cancellationToken);
